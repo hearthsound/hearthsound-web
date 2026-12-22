@@ -10,10 +10,12 @@
   with the stored configuration and `[sealed]` where a secret lives: it saves
   with the placeholder untouched and keeps the secret, so Save stays disabled
   until a field is edited. A refused save - a wrong token, an unreachable
-  service - puts the server's sentence under the fields. Disconnect asks first
-  and then forgets the link. The page answers a browser link's return with a
-  toast saying whether it worked, once per page load, and drops the result from
-  the address so a reload or Back does not show it again.
+  service - puts the server's sentence under the fields. A linked service whose
+  plugin generates playlists also shows its Playlist updates schedule: the
+  frequency and time the server refreshes them at. Disconnect asks first and
+  then forgets the link. The page answers a browser link's return with a toast
+  saying whether it worked, once per page load, and drops the result from the
+  address so a reload or Back does not show it again.
 
   Usage: `<ServicesView search={page.url.search} />`
 -->
@@ -32,6 +34,7 @@
   import StatusPage from '#lib/ui/StatusPage.svelte';
 
   import { configsEqual } from './config';
+  import PlaylistScheduleRow from './PlaylistScheduleRow.svelte';
   import {
     beginServiceLink,
     listServices,
@@ -267,6 +270,15 @@
   }
 
   /**
+   * Replaces one service in the list with the version the server just answered.
+   *
+   * @param link The service the server answered.
+   */
+  function replace(link: ProviderLink): void {
+    services = services.map((existing) => (existing.slug === link.slug ? link : existing));
+  }
+
+  /**
    * Stores the configuration a service's form holds.
    *
    * @param service The service to save.
@@ -285,9 +297,7 @@
     const next = { ...drafts };
     delete next[service.slug];
     drafts = next;
-    services = services.map((existing) =>
-      existing.slug === result.value.slug ? result.value : existing
-    );
+    replace(result.value);
   }
 
   /**
@@ -420,6 +430,9 @@
               {/if}
             </div>
           </div>
+          {#if service.linked && service.playlistSchedule}
+            <PlaylistScheduleRow {service} onsaved={replace} />
+          {/if}
           {#if service.linkMethod === 'config'}
             <div class="hs-setting-row form-row">
               <div class="form">

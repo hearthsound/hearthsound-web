@@ -6,7 +6,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { nativeClient } from '#lib/api/native';
 
-import { beginServiceLink, listServices, saveServiceConfig, unlinkService } from './services';
+import {
+  beginServiceLink,
+  listServices,
+  savePlaylistSchedule,
+  saveServiceConfig,
+  unlinkService
+} from './services';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -35,6 +41,10 @@ describe('service calls that never reached the server', () => {
     expect(await saveServiceConfig('listenbrainz', {})).toEqual({
       ok: false,
       message: 'Could not save this configuration.'
+    });
+    expect(await savePlaylistSchedule('listenbrainz', 'daily', '04:00')).toEqual({
+      ok: false,
+      message: 'Could not save the playlist schedule.'
     });
     expect(await beginServiceLink('listenbrainz')).toEqual({
       ok: false,

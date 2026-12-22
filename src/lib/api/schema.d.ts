@@ -1591,6 +1591,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/providers/{slug}/playlist-schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Sets the caller's generated-playlist refresh schedule for a linked service.
+         * @description The frequency must be one the service's plugin allows; a non-hourly
+         *     frequency needs a valid server-local `HH:MM` time, whose minute must be
+         *     `00` for an hour-precision service (the server draws a random minute). An
+         *     hourly schedule ignores `time`. The listing's `playlistSchedule` reflects
+         *     the saved choice.
+         *
+         *     # Errors
+         *
+         *     Answers `not-found` for an unknown or non-linkable slug or a caller that has
+         *     not linked the service (or a service whose plugin declares no generated
+         *     playlists), and `frequency-not-allowed`, `time-required`, `invalid-time` or
+         *     `minute-not-allowed` when the choice cannot be used. Answers `internal` when
+         *     the schedule cannot be saved.
+         */
+        put: operations["put_playlist_schedule"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/settings": {
         parameters: {
             query?: never;
@@ -2675,6 +2707,27 @@ export interface components {
             /** @description The new value per key; `null` removes the override. */
             settings: Record<string, never>;
         };
+        /** @description A listener's choice for a service's playlist refresh schedule. */
+        PlaylistScheduleUpdate: {
+            /** @description The chosen frequency. */
+            frequency: components["schemas"]["ScheduleFrequency"];
+            /** @description The server-local `HH:MM` time; ignored for hourly. */
+            time?: string | null;
+        };
+        /** @description One linked service's generated-playlist refresh schedule. */
+        PlaylistScheduleView: {
+            /** @description The frequencies the plugin allows, in canonical order. */
+            allowedFrequencies: components["schemas"]["ScheduleFrequency"][];
+            /** @description The chosen frequency. */
+            frequency: components["schemas"]["ScheduleFrequency"];
+            /**
+             * @description The server-local time as `HH:MM`, or `null` for hourly. For an
+             *     hour-precision service the minute is `00`.
+             */
+            time?: string | null;
+            /** @description How precisely a listener picks the time. */
+            timePrecision: components["schemas"]["ScheduleTimePrecision"];
+        };
         /** @description Every installed plugin. */
         PluginList: {
             /** @description The installed plugins, in the order they were installed. */
@@ -2784,6 +2837,7 @@ export interface components {
              * @description Scrobbles waiting to be delivered.
              */
             pendingScrobbles: number;
+            playlistSchedule?: components["schemas"]["PlaylistScheduleView"] | null;
             /** @description The plugin the instance is configured from. */
             pluginId: string;
             /** @description The provider instance slug. */
@@ -3049,6 +3103,16 @@ export interface components {
             /** @description The queued job's id. */
             jobId: string;
         };
+        /**
+         * @description A frequency a listener may choose for generated-playlist refreshes.
+         * @enum {string}
+         */
+        ScheduleFrequency: "hourly" | "daily" | "weekly" | "monthly" | "yearly";
+        /**
+         * @description How precisely a listener picks a generated-playlist refresh time.
+         * @enum {string}
+         */
+        ScheduleTimePrecision: "minute" | "hour";
         /** @description One search's answer. */
         SearchView: {
             /** @description Matching albums, best first. */
@@ -3308,7 +3372,10 @@ export interface components {
         };
         /** @description Why a plugin an index lists cannot be installed here. */
         UnavailableView: {
-            /** @description A stable code: `no-compatible-version` or `no-such-version`. */
+            /**
+             * @description A stable code: `no-compatible-version`, `no-such-version` or
+             *     `requires-newer-server`.
+             */
             code: string;
             /** @description Why the plugin is unavailable, in words. */
             detail: string;
@@ -6039,6 +6106,51 @@ export interface operations {
             };
             /** @description No valid credential */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    put_playlist_schedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The provider instance slug */
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlaylistScheduleUpdate"];
+            };
+        };
+        responses: {
+            /** @description The stored link with its playlist schedule */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderLink"];
+                };
+            };
+            /** @description No such service, no playlist schedule, or not linked */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The frequency or time cannot be used */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

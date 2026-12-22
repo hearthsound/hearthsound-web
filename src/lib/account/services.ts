@@ -29,6 +29,9 @@ export type ProviderLink = Omit<components['schemas']['ProviderLink'], 'config'>
 /** The answer of one link call. */
 export type LinkResult<T> = { ok: true; value: T } | { ok: false; message: string };
 
+/** One linked service's generated-playlist refresh schedule. */
+export type PlaylistSchedule = components['schemas']['PlaylistScheduleView'];
+
 /**
  * Reads an answer's error as a problem document, when it is one.
  *
@@ -95,6 +98,40 @@ export async function saveServiceConfig(
     return { ok: true, value: answer.data };
   } catch {
     return { ok: false, message: 'Could not save this configuration.' };
+  }
+}
+
+/**
+ * Stores the caller's generated-playlist refresh schedule for one service.
+ *
+ * The server checks the frequency against the plugin's allowed list and the
+ * time against the plugin's precision, so a refused save carries the reason in
+ * the problem detail.
+ *
+ * @param slug The service's slug.
+ * @param frequency The chosen frequency.
+ * @param time The server-local `HH:MM` time, or `null` for hourly.
+ * @returns The service as it is now.
+ */
+export async function savePlaylistSchedule(
+  slug: string,
+  frequency: PlaylistSchedule['frequency'],
+  time: string | null
+): Promise<LinkResult<ProviderLink>> {
+  try {
+    const answer = await nativeClient.PUT('/api/v1/me/providers/{slug}/playlist-schedule', {
+      params: { path: { slug } },
+      body: { frequency, time }
+    });
+    if (answer.data === undefined) {
+      return {
+        ok: false,
+        message: problemMessage(answer.error, 'Could not save the playlist schedule.')
+      };
+    }
+    return { ok: true, value: answer.data };
+  } catch {
+    return { ok: false, message: 'Could not save the playlist schedule.' };
   }
 }
 

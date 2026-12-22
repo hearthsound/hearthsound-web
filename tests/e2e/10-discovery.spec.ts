@@ -163,14 +163,47 @@ test('Connected Services reports the linked account, disconnects and links again
   await expect(service.getByText('Not connected')).toBeVisible();
 
   // The configuration form links the account again.
+  const configSave = service.locator('.form-row').getByRole('button', {
+    name: 'Save',
+    exact: true
+  });
   await service.getByLabel('Token', { exact: true }).fill(GOOD_TOKEN);
-  await service.getByRole('button', { name: 'Save', exact: true }).click();
+  await configSave.click();
   await expect(service.getByText(`Connected as ${LINKED_ACCOUNT}`)).toBeVisible();
 
   // A linked form opens on the masked token, and Save waits for an edit: the
   // stored token never comes back, so an untouched form must not send it.
   await expect(service.getByLabel('Token', { exact: true })).toHaveValue('[sealed]');
-  await expect(service.getByRole('button', { name: 'Save', exact: true })).toBeDisabled();
+  await expect(configSave).toBeDisabled();
+
+  // Playlist updates: choose Weekly at 7 AM, save, and the choice survives a
+  // reload; Hourly hides the hour picker and its notes.
+  await expect(service.getByText('Playlist updates', { exact: true })).toBeVisible();
+  const schedule = service.locator('.schedule-row');
+  await expect(schedule.getByText('Runs at a random minute within this hour.')).toBeVisible();
+  await expect(schedule.getByText("Times are in the server's time zone.")).toBeVisible();
+  await schedule.getByRole('button', { name: /^Frequency/ }).click();
+  await page.getByRole('option', { name: 'Weekly (Mondays)', exact: true }).click();
+  await schedule.getByRole('button', { name: /^Hour/ }).click();
+  await page.getByRole('option', { name: '7 AM', exact: true }).click();
+  await schedule.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(schedule.getByRole('button', { name: /^Frequency/ })).toContainText(
+    'Weekly (Mondays)'
+  );
+
+  await page.reload();
+  const reloaded = page.getByRole('region', { name: SCROBBLE_DISPLAY_NAME, exact: true });
+  const persisted = reloaded.locator('.schedule-row');
+  await expect(persisted.getByRole('button', { name: /^Frequency/ })).toContainText(
+    'Weekly (Mondays)'
+  );
+  await expect(persisted.getByRole('button', { name: /^Hour/ })).toContainText('7 AM');
+
+  await persisted.getByRole('button', { name: /^Frequency/ }).click();
+  await page.getByRole('option', { name: 'Hourly', exact: true }).click();
+  await expect(persisted.getByRole('button', { name: /^Hour/ })).toHaveCount(0);
+  await expect(persisted.getByText("Times are in the server's time zone.")).toHaveCount(0);
+  await expect(persisted.getByText('Runs at a random minute within this hour.')).toHaveCount(0);
 });
 
 test('Home draws the Discovery shelves and never Mood Playlists', async ({ page, context }) => {
