@@ -52,8 +52,14 @@ jobs:
         with:
           workspaces: hearthsound
 
-      # The harness generates the audio the suite plays with ffmpeg.
-      - run: sudo apt-get install -y ffmpeg
+      # The harness generates the audio the suite plays with ffmpeg. The script
+      # uses the cached static build, else downloads it, else installs the
+      # distribution package after refreshing the package index.
+      - uses: actions/cache@v4
+        with:
+          path: ~/ffmpeg
+          key: ffmpeg-n9.1-linux64-gpl
+      - run: .github/install-ffmpeg.sh "$HOME/ffmpeg"
       - run: cargo build -p hearthsound
         working-directory: hearthsound
       - run: cargo xtask fixtures
