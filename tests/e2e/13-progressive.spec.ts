@@ -16,8 +16,10 @@ import type { BrowserContext } from '@playwright/test';
 
 import {
   ACQUISITION_SLUG,
+  api,
   availabilityOf,
   catalogAlbum,
+  createProvider,
   openNowPlaying,
   patchProvider,
   setLayer,
@@ -26,6 +28,12 @@ import {
   state,
   waitForLibrary
 } from './support';
+
+/** The discography catalog fixture's plugin id. */
+const DISCOGRAPHY_CATALOG = 'com.example.discography-catalog';
+
+/** The dedicated catalog instance slug this spec creates. */
+const PROGRESSIVE_CATALOG_SLUG = 'progressivedisco';
 
 /**
  * Builds the acquisition fixture's candidate for one catalog song.
@@ -113,10 +121,35 @@ test('plays a growing download before the download completes', async ({ page, co
   test.setTimeout(120_000);
   await signIn(page);
   await waitForLibrary(context);
-  await setLayer(context, 'catalog', ['album', 'hellocatalog']);
+  // A dedicated catalog instance guarantees the album's tracks are still
+  // remote, whichever songs the earlier specs have stored.
+  const listed = (await (await api(context, 'GET', '/api/v1/admin/providers')).json()) as {
+    providers?: { slug: string }[];
+  };
+  if (!(listed.providers ?? []).some((provider) => provider.slug === PROGRESSIVE_CATALOG_SLUG)) {
+    await createProvider(context, {
+      slug: PROGRESSIVE_CATALOG_SLUG,
+      pluginId: DISCOGRAPHY_CATALOG,
+      displayName: 'Progressive discography',
+      serverConfig: {},
+      hostConfig: null
+    });
+  }
+  await setLayer(context, 'catalog', [PROGRESSIVE_CATALOG_SLUG]);
   await setLayer(context, 'acquisition', [ACQUISITION_SLUG]);
 
-  const album = await catalogAlbum(context, 'Fixture Album');
+  let album;
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    try {
+      album = await catalogAlbum(context, 'First Light');
+      break;
+    } catch {
+      await sleep(250);
+    }
+  }
+  if (album === undefined) {
+    throw new Error('the progressive catalog answered no album');
+  }
   let requested;
   for (const song of album.tracks) {
     if ((await availabilityOf(context, song.id)) === 'remote') {
@@ -131,7 +164,7 @@ test('plays a growing download before the download completes', async ({ page, co
   await configureProgressive(context, progressiveConfig(requested.title));
 
   await page.goto(`${state().baseUrl}/album/${album.id}`);
-  await expect(page.getByRole('heading', { name: 'Fixture Album' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'First Light' })).toBeVisible();
 
   const stagingRoot = path.join(state().tmpDir, 'data', 'storage', 'staging');
   let before = new Set<string>();
