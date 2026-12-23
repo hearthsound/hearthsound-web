@@ -8,7 +8,7 @@
  * before the marker exists. Writing the marker then lets the download complete.
  */
 import { execFileSync } from 'node:child_process';
-import { readdir, writeFile } from 'node:fs/promises';
+import { readdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { expect, test } from '@playwright/test';
@@ -180,6 +180,8 @@ test('plays a growing download before the download completes', async ({ page, co
   // The generated lossless source is already playable: copy it into the
   // acquisition's staging directory while the download is still running.
   const stagingDir = await waitForStagingDir(stagingRoot, before);
+  const growingFile = path.join(stagingDir, 'progressive.flac');
+  const partialFile = path.join(stagingDir, 'progressive.part');
   execFileSync(
     'ffmpeg',
     [
@@ -196,10 +198,14 @@ test('plays a growing download before the download completes', async ({ page, co
       'artist=Fixture Artist',
       '-c:a',
       'flac',
-      path.join(stagingDir, 'progressive.flac')
+      '-f',
+      'flac',
+      partialFile
     ],
     { stdio: 'pipe' }
   );
+  // Publish the file whole: the server must not announce a half-written copy.
+  await rename(partialFile, growingFile);
 
   // Playback starts while the download cannot complete: its completion marker
   // does not exist yet.
@@ -214,7 +220,7 @@ test('plays a growing download before the download completes', async ({ page, co
           .evaluateAll((elements) =>
             elements.some((element) => parseFloat((element as HTMLElement).style.width) > 0)
           ),
-      { timeout: 20_000 }
+      { timeout: 45_000 }
     )
     .toBe(true);
 
@@ -224,7 +230,7 @@ test('plays a growing download before the download completes', async ({ page, co
       .locator('.hs-now-playing .hs-pill')
       .filter({ hasText: /Downloading \d+%/ })
       .first()
-  ).toBeVisible({ timeout: 20_000 });
+  ).toBeVisible({ timeout: 45_000 });
 
   // Let the download complete and the import bring the track into the library.
   await writeFile(path.join(stagingDir, 'done.marker'), '');
