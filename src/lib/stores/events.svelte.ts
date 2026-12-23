@@ -43,8 +43,23 @@ export interface AcquisitionUpdatedPayload {
   failureReason?: FailureReason;
   /** Whether the acquisition waits for a download source rather than running. */
   awaitingSource?: boolean;
+  /** Whether a fast-start file is playable now. */
+  fastStart?: boolean;
   /** Why it waits, when the server named the cause. */
   parkReason?: ParkReason;
+}
+
+/** The payload of a `track.upgraded` event. */
+export interface TrackUpgradedPayload {
+  /** The track's client id. */
+  trackId: string;
+  /** The quality tier of the replacement file. */
+  quality: string;
+  /**
+   * How many milliseconds the replacement file's audio is offset from the
+   * previous file: `lossless_position = fast_position + alignOffsetMs`.
+   */
+  alignOffsetMs?: number;
 }
 
 /** The payload of a `track.availability` event. */
@@ -157,6 +172,7 @@ export interface SystemNoticePayload {
 export interface EventPayloads {
   'acquisition.updated': AcquisitionUpdatedPayload;
   'track.availability': TrackAvailabilityPayload;
+  'track.upgraded': TrackUpgradedPayload;
   'library.changed': LibraryChangedPayload;
   'playlist.changed': PlaylistChangedPayload;
   'upload.updated': UploadUpdatedPayload;
@@ -175,6 +191,7 @@ export type EventType = keyof EventPayloads;
 const EVENT_TYPES: readonly EventType[] = [
   'acquisition.updated',
   'track.availability',
+  'track.upgraded',
   'library.changed',
   'playlist.changed',
   'upload.updated',

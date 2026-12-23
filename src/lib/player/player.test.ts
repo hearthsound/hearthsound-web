@@ -8,9 +8,10 @@ import {
   acquisitionEvent,
   availabilityEvent,
   FakeEventStream,
-  prefetchEvent
+  prefetchEvent,
+  upgradedEvent
 } from '#lib/testing/event-stream';
-import { FakeAudio, FakeStorage, FakeVendor } from '#lib/testing/player';
+import { FakeAudio, FakeCrossfader, FakeStorage, FakeVendor } from '#lib/testing/player';
 import { AvailabilityStore } from '#lib/stores/availability.svelte';
 import { ToastStore } from '#lib/stores/toasts.svelte';
 import { SubsonicError } from '#lib/subsonic/client';
@@ -45,6 +46,8 @@ function item(id: string, overrides: Partial<QueueItem> = {}): QueueItem {
 interface Rig {
   player: Player;
   audio: FakeAudio;
+  handoff: FakeAudio;
+  crossfader: FakeCrossfader;
   vendor: FakeVendor;
   streams: FakeEventStream;
   toasts: ToastStore;
@@ -54,16 +57,21 @@ interface Rig {
 /**
  * Builds a player over fake doubles.
  *
+ * @param storage The playback storage, when a test inspects it.
+ * @param handoff The element the handoff loads, when a test scripts it.
  * @returns The player and the doubles it drives.
  */
-function rig(storage?: PlaybackStorage | null): Rig {
+function rig(storage?: PlaybackStorage | null, handoff = new FakeAudio()): Rig {
   const audio = new FakeAudio();
+  const crossfader = new FakeCrossfader();
   const vendor = new FakeVendor();
   const streams = new FakeEventStream();
   const toasts = new ToastStore();
   const states = new AvailabilityStore();
   const player = new Player({
     audio,
+    createAudio: () => handoff,
+    crossfader,
     api: vendor,
     events: streams,
     client: CLIENT,
@@ -71,7 +79,7 @@ function rig(storage?: PlaybackStorage | null): Rig {
     availability: states,
     storage
   });
-  return { player, audio, vendor, streams, toasts, states };
+  return { player, audio, handoff, crossfader, vendor, streams, toasts, states };
 }
 
 describe('scrobble threshold', () => {
@@ -839,6 +847,82 @@ describe('player', () => {
     await vi.advanceTimersByTimeAsync(0);
 
     expect(audio.playCount).toBe(0);
+  });
+
+  it('plays a fast-start file at once and crossfades to the lossless handoff', async () => {
+    const { player, audio, handoff, crossfader, vendor, streams, states } = rig();
+    states.set('tr_9', 'remote');
+    vendor.acquisitions = [
+      {
+        id: 'ac_1',
+        targetId: 'tr_9',
+        state: 'downloading',
+        priority: 'play',
+        percent: 10,
+        fastStart: true
+      }
+    ];
+
+    player.play([item('tr_9', { title: 'Catalog Song', durationSecs: 200 })], 0);
+    await vi.advanceTimersByTimeAsync(0);
+
+    const fast = new URL(audio.src, 'http://localhost');
+    expect(fast.pathname).toBe('/rest/stream');
+    expect(fast.searchParams.get('format')).toBe('mp3');
+    expect(fast.searchParams.get('maxBitRate')).toBe('320');
+    expect(fast.searchParams.get('hearthsound')).toBe('1');
+    expect(fast.searchParams.get('hsHandoff')).toBe('client');
+    expect(player.progress).toBeNull();
+
+    audio.currentTime = 10;
+    audio.emit('timeupdate');
+    const pauses = audio.pauseCount;
+    streams.emit(upgradedEvent('tr_9', 'lossless', 2500));
+    await vi.advanceTimersByTimeAsync(0);
+
+    const lossless = new URL(handoff.src, 'http://localhost');
+    expect(lossless.searchParams.get('id')).toBe('tr_9');
+    expect(lossless.searchParams.get('format')).toBe('mp3');
+    expect(lossless.searchParams.get('timeOffset')).toBe('12.500');
+    expect(crossfader.calls).toEqual([
+      { from: audio, to: handoff, durationSecs: expect.any(Number) }
+    ]);
+    expect(crossfader.released).toContain(audio);
+    expect(audio.pauseCount).toBe(pauses + 1);
+    expect(handoff.playCount).toBe(1);
+    expect(player.playing).toBe(true);
+
+    handoff.currentTime = 2;
+    handoff.emit('timeupdate');
+    expect(player.positionSecs).toBe(14.5);
+    player.seek(20);
+    expect(handoff.currentTime).toBe(7.5);
+    expect(player.positionSecs).toBe(20);
+  });
+
+  it('falls back to the ordinary stream when a fast-start stream fails', async () => {
+    const { player, audio, vendor, states } = rig();
+    states.set('tr_9', 'remote');
+    vendor.acquisitions = [
+      {
+        id: 'ac_1',
+        targetId: 'tr_9',
+        state: 'downloading',
+        priority: 'play',
+        percent: 10,
+        fastStart: true
+      }
+    ];
+    player.play([item('tr_9', { title: 'Catalog Song' })], 0);
+    await vi.advanceTimersByTimeAsync(0);
+
+    audio.emit('error');
+
+    const fallback = new URL(audio.src, 'http://localhost');
+    expect(fallback.searchParams.get('format')).toBe('mp3');
+    expect(fallback.searchParams.get('hsHandoff')).toBeNull();
+    expect(audio.playCount).toBe(2);
+    expect(player.streamFailure).toBe(false);
   });
 
   it('reads a spent quota as the daily allowance, not as a missing permission', async () => {

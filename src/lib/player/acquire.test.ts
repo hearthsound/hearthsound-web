@@ -85,6 +85,57 @@ describe('acquisition flow', () => {
 
     expect(flow.label).toBe('Ready');
     expect(ready).toHaveBeenCalledOnce();
+    expect(ready).toHaveBeenCalledWith('stored');
+  });
+
+  it('plays a playable fast-start file while the download continues', async () => {
+    const { flow, vendor, ready } = rig();
+    vendor.acquisitions = [
+      {
+        id: 'ac_1',
+        targetId: 'tr_9',
+        state: 'downloading',
+        priority: 'play',
+        percent: 10,
+        fastStart: true
+      }
+    ];
+
+    await flow.request('tr_9');
+
+    expect(flow.status).toEqual({ kind: 'ready', requestedId: 'tr_9', mode: 'fast-start' });
+    expect(flow.label).toBe('Ready');
+    expect(ready).toHaveBeenCalledWith('fast-start');
+  });
+
+  it('switches to fast-start when an acquisition event reports it playable', async () => {
+    const { flow, ready } = rig();
+    await flow.request('tr_9');
+
+    flow.apply(
+      acquisitionEvent({
+        acquisitionId: 'ac_1',
+        targetId: 'tr_9',
+        state: 'downloading',
+        priority: 'play',
+        percent: 10,
+        fastStart: true
+      })
+    );
+
+    expect(flow.status).toEqual({ kind: 'ready', requestedId: 'tr_9', mode: 'fast-start' });
+    expect(ready).toHaveBeenCalledWith('fast-start');
+  });
+
+  it('offers fast-start from the availability resync', async () => {
+    const { flow, vendor, ready } = rig();
+    await flow.request('tr_9');
+    vendor.availability = [{ id: 'tr_9', state: 'acquiring', inLibrary: false, fastStart: true }];
+
+    await flow.resync();
+
+    expect(flow.status).toEqual({ kind: 'ready', requestedId: 'tr_9', mode: 'fast-start' });
+    expect(ready).toHaveBeenCalledWith('fast-start');
   });
 
   it('names the reason when the acquisition fails, and plays nothing', async () => {

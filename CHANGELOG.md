@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-22
+
+Fast-start playback: a song that is still downloading starts playing straight away, then crossfades to the lossless file when it is ready.
+
+### Added
+
+- A song acquired on play starts from the server's progressive fast-start file as soon as it is playable, then crossfades to the lossless download at the aligned position once the server reports the replacement ready.
+- Admin > Settings gives the fast-start options readable names: starting playback while downloading, the service it downloads through, when to start early, and the wait threshold.
+
+### Changed
+
+- The browser asks the server to leave the lossless handoff to the client, so the progressive stream keeps playing until the player fades in the new one.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added

@@ -2,6 +2,7 @@
  * Test doubles for the player: an audio element and the vendor calls.
  */
 import type { AudioLike } from '#lib/player/audio';
+import type { Crossfader } from '#lib/player/crossfade';
 import type { PlaybackReport, VendorApi } from '#lib/subsonic/vendor';
 import type { AcquisitionEntry, AvailabilityEntry, PlayQueue, Priority } from '#lib/subsonic/types';
 
@@ -66,6 +67,23 @@ export class FakeAudio implements AudioLike {
   }
 
   /**
+   * Unregisters a listener from a media event.
+   *
+   * @param type The event name.
+   * @param listener The listener to remove.
+   */
+  removeEventListener(type: string, listener: (event: Event) => void): void {
+    const listeners = this.#listeners.get(type);
+    if (listeners === undefined) {
+      return;
+    }
+    const at = listeners.indexOf(listener);
+    if (at >= 0) {
+      listeners.splice(at, 1);
+    }
+  }
+
+  /**
    * Delivers one media event.
    *
    * @param type The event name.
@@ -75,6 +93,37 @@ export class FakeAudio implements AudioLike {
     for (const listener of this.#listeners.get(type) ?? []) {
       listener(new Event(type));
     }
+  }
+}
+
+/** A crossfader a test scripts and inspects. */
+export class FakeCrossfader implements Crossfader {
+  /** The crossfades that were requested. */
+  calls: { from: AudioLike; to: AudioLike; durationSecs: number }[] = [];
+
+  /** The elements whose WebAudio channels were released. */
+  released: AudioLike[] = [];
+
+  /**
+   * Records a crossfade.
+   *
+   * @param from The element fading out.
+   * @param to The element fading in.
+   * @param durationSecs The fade length, in seconds.
+   * @returns A promise that resolves immediately.
+   */
+  async crossfade(from: AudioLike, to: AudioLike, durationSecs: number): Promise<void> {
+    this.calls.push({ from, to, durationSecs });
+  }
+
+  /**
+   * Records that an element was retired.
+   *
+   * @param element The retired element.
+   * @returns Nothing.
+   */
+  release(element: AudioLike): void {
+    this.released.push(element);
   }
 }
 

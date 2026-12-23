@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { streamSource, streamUrl } from './stream';
+import { fastStartUrl, handoffUrl, streamSource, streamUrl } from './stream';
 
 /**
  * Reads a media URL into its parts.
@@ -34,6 +34,27 @@ describe('stream URLs', () => {
 
     expect(url.searchParams.get('format')).toBe('mp3');
     expect(url.searchParams.get('maxBitRate')).toBe('320');
+  });
+
+  it('asks for a fast-start stream that leaves the handoff to the client', () => {
+    const url = parse(fastStartUrl('tr_1'));
+
+    expect(url.pathname).toBe('/rest/stream');
+    expect(url.searchParams.get('id')).toBe('tr_1');
+    expect(url.searchParams.get('format')).toBe('mp3');
+    expect(url.searchParams.get('maxBitRate')).toBe('320');
+    expect(url.searchParams.get('hearthsound')).toBe('1');
+    expect(url.searchParams.get('hsHandoff')).toBe('client');
+  });
+
+  it('starts the handoff stream at the aligned offset', () => {
+    const url = parse(handoffUrl('tr_1', 12.3456));
+
+    expect(url.pathname).toBe('/rest/stream');
+    expect(url.searchParams.get('id')).toBe('tr_1');
+    expect(url.searchParams.get('format')).toBe('mp3');
+    expect(url.searchParams.get('maxBitRate')).toBe('320');
+    expect(url.searchParams.get('timeOffset')).toBe('12.346');
   });
 });
 

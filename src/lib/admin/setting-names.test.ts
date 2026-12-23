@@ -12,6 +12,12 @@ describe('setting names', () => {
     expect(settingName('auth.login_rate_limit_per_minute')).toBe(
       'Failed sign-ins allowed per minute'
     );
+    expect(settingName('acquisition.fast_start.enabled')).toBe('Start playing while downloading');
+    expect(settingName('acquisition.fast_start.instance')).toBe('Fast-start download service');
+    expect(settingName('acquisition.fast_start.when')).toBe('When to start playing early');
+    expect(settingName('acquisition.fast_start.eta_threshold_secs')).toBe(
+      'Longest wait before starting early'
+    );
   });
 
   it('humanises a key the specification does not name yet', () => {

@@ -81,6 +81,28 @@ export function acquisitionEvent(data: EventOf<'acquisition.updated'>['data']): 
 }
 
 /**
+ * Builds a `track.upgraded` event.
+ *
+ * @param trackId The track's client id.
+ * @param quality The replacement file's quality tier.
+ * @param alignOffsetMs The alignment offset in milliseconds, when known.
+ * @returns The event.
+ */
+export function upgradedEvent(
+  trackId: string,
+  quality = 'lossless',
+  alignOffsetMs?: number
+): EventOf<'track.upgraded'> {
+  sequence += 1;
+  return {
+    id: sequence,
+    type: 'track.upgraded',
+    at: 0,
+    data: { trackId, quality, ...(alignOffsetMs === undefined ? {} : { alignOffsetMs }) }
+  };
+}
+
+/**
  * Builds a `queue.prefetch` event.
  *
  * @param trackId The prefetched track's client id.

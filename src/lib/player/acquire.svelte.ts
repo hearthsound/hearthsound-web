@@ -25,6 +25,9 @@ import type {
   ParkReason
 } from '#lib/subsonic/types';
 
+/** How the client starts a track once the acquisition makes it playable. */
+export type AcquireMode = 'stored' | 'fast-start';
+
 /** What the client is doing about a track the user asked to play. */
 export type AcquireStatus =
   | { kind: 'idle' }
@@ -39,7 +42,7 @@ export type AcquireStatus =
       /** Why it waits, when the server named the cause. */
       parkReason: ParkReason | null;
     }
-  | { kind: 'ready'; requestedId: string }
+  | { kind: 'ready'; requestedId: string; mode: AcquireMode }
   | { kind: 'failed'; requestedId: string; reason: FailureReason | null };
 
 /** Options of an {@link AcquireFlow}. */
@@ -49,9 +52,10 @@ export interface AcquireFlowOptions {
   /**
    * Called once the track is playable.
    *
+   * @param mode Whether the stored file or a playable fast-start file is ready.
    * @returns Nothing.
    */
-  onReady(): void;
+  onReady(mode: AcquireMode): void;
   /**
    * Called with a message when the acquisition failed.
    *
@@ -87,7 +91,7 @@ export class AcquireFlow {
   status = $state<AcquireStatus>({ kind: 'idle' });
 
   readonly #api: VendorApi;
-  readonly #onReady: () => void;
+  readonly #onReady: (mode: AcquireMode) => void;
   readonly #onFailed: (message: string) => void;
 
   /**
@@ -188,7 +192,11 @@ export class AcquireFlow {
       return;
     }
     if (row.state === 'completed') {
-      this.#ready(id);
+      this.#ready(id, 'stored');
+      return;
+    }
+    if (row.fastStart === true) {
+      this.#ready(id, 'fast-start');
       return;
     }
     this.status = {
@@ -222,11 +230,15 @@ export class AcquireFlow {
         return;
       }
       if (event.data.state === 'completed') {
-        this.#ready(status.requestedId);
+        this.#ready(status.requestedId, 'stored');
         return;
       }
       if (event.data.state === 'failed' || event.data.state === 'cancelled') {
         this.#fail(status.requestedId, event.data.failureReason ?? null);
+        return;
+      }
+      if (event.data.fastStart === true) {
+        this.#ready(status.requestedId, 'fast-start');
         return;
       }
       this.status = {
@@ -241,7 +253,7 @@ export class AcquireFlow {
     }
     if (event.type === 'track.availability' && event.data.trackId === status.requestedId) {
       if (event.data.availability === 'local' || event.data.availability === 'cached') {
-        this.#ready(status.requestedId);
+        this.#ready(status.requestedId, 'stored');
       }
     }
   }
@@ -272,7 +284,11 @@ export class AcquireFlow {
     }
     for (const entry of entries) {
       if (entry.state === 'local' || entry.state === 'cached') {
-        this.#ready(status.requestedId);
+        this.#ready(status.requestedId, 'stored');
+        return;
+      }
+      if (entry.fastStart === true) {
+        this.#ready(status.requestedId, 'fast-start');
         return;
       }
     }
@@ -295,11 +311,12 @@ export class AcquireFlow {
    * Ends the flow as playable.
    *
    * @param requestedId The id the user asked to play.
+   * @param mode Whether the stored file or a fast-start file is playable.
    * @returns Nothing.
    */
-  #ready(requestedId: string): void {
-    this.status = { kind: 'ready', requestedId };
-    this.#onReady();
+  #ready(requestedId: string, mode: AcquireMode): void {
+    this.status = { kind: 'ready', requestedId, mode };
+    this.#onReady(mode);
   }
 
   /**

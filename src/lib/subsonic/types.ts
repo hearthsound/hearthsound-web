@@ -479,6 +479,8 @@ export interface AvailabilityEntry {
   awaitingSource?: boolean;
   /** Why it waits, when the server named the cause. */
   parkReason?: ParkReason;
+  /** Whether a fast-start file is playable now. */
+  fastStart?: boolean;
 }
 
 /** The payload of `hsGetAvailability`. */
@@ -509,6 +511,8 @@ export interface AcquisitionEntry {
   awaitingSource?: boolean;
   /** Why it waits, when the server named the cause. */
   parkReason?: ParkReason;
+  /** Whether a fast-start file is playable now. */
+  fastStart?: boolean;
 }
 
 /** One id a bulk write did not apply. */

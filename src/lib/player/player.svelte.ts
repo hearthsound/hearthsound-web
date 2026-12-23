@@ -33,8 +33,11 @@ import type { VendorApi } from '#lib/subsonic/vendor';
 import type { FailureReason, PlayQueue } from '#lib/subsonic/types';
 
 import { AcquireFlow } from './acquire.svelte';
+import type { AcquireMode } from './acquire.svelte';
 import type { AudioLike } from './audio';
 import { clientName } from './client';
+import { HANDOFF_CROSSFADE_SECS, WebAudioCrossfader } from './crossfade';
+import type { Crossfader } from './crossfade';
 import { QueueDeclaration } from './declaration';
 import { MediaSessionPublisher } from './media-session';
 import { PrefetchTracker } from './prefetch.svelte';
@@ -58,7 +61,7 @@ import {
   writeStoredSettings
 } from './settings';
 import type { RepeatMode } from './settings';
-import { streamSource, streamUrl } from './stream';
+import { fastStartUrl, handoffUrl, streamSource, streamUrl } from './stream';
 import type { StreamFormat } from './stream';
 
 /** Options of a {@link Player}. */
@@ -67,6 +70,10 @@ export interface PlayerOptions {
   queue?: QueueStore;
   /** The audio element to drive; the player creates one on first use. */
   audio?: AudioLike;
+  /** Builds the second element used to hand off to a lossless stream. */
+  createAudio?: () => AudioLike;
+  /** The crossfader that swaps playback between the two elements. */
+  crossfader?: Crossfader;
   /** The vendor calls to make. */
   api?: VendorApi;
   /** The event stream to follow. */
@@ -103,10 +110,32 @@ export class Player {
   readonly #declaration: QueueDeclaration;
   readonly #media: MediaSessionPublisher;
   readonly #saved: SavedQueueSync;
+  readonly #createAudio: () => AudioLike;
+  readonly #crossfader: Crossfader;
   #element: AudioLike | null;
   #format: StreamFormat = 'mp3';
   #retried = false;
   #scrobbled = false;
+
+  /**
+   * How many seconds into the track the current element's stream started.
+   *
+   * Zero for an ordinary stream, and the aligned lossless position for a
+   * handoff stream whose transcoded bytes start at a track offset.
+   */
+  #timeBase = 0;
+
+  /** The id whose progressive fast-start stream the element holds, if any. */
+  #fastStartId: string | null = null;
+
+  /** The current element's registered listeners, for removal on handoff. */
+  #attached: { type: string; listener: (event: Event) => void }[] = [];
+
+  /** Bumped whenever the primary stream is replaced, invalidating handoffs. */
+  #streamGeneration = 0;
+
+  /** The track whose handoff is being started, so duplicate events are ignored. */
+  #handoffTrack: string | null = null;
 
   /** When the loaded track started, in unix milliseconds, for its scrobble. */
   #startedAtMs: number | null = null;
@@ -180,10 +209,18 @@ export class Player {
     this.#toasts = options.toasts ?? toasts;
     this.#availability = options.availability ?? availability;
     this.#storage = options.storage === undefined ? playbackStorage() : options.storage;
+    this.#createAudio =
+      options.createAudio ??
+      (() => {
+        const element = new Audio();
+        element.preload = 'auto';
+        return element;
+      });
+    this.#crossfader = options.crossfader ?? new WebAudioCrossfader();
     // The choices belong to an account, so they are read by `restorePlayback`.
     this.#acquire = new AcquireFlow({
       api: this.#api,
-      onReady: () => this.#onAcquired(),
+      onReady: (mode) => this.#onAcquired(mode),
       onFailed: (message) => this.#toasts.push(message, 'error')
     });
     this.#saved = new SavedQueueSync({
@@ -207,7 +244,7 @@ export class Player {
       previous: () => this.previous(),
       next: () => this.next(),
       seek: (positionSecs) => this.seek(positionSecs),
-      position: () => this.#audioElement().currentTime
+      position: () => this.positionSecs
     });
     this.#element = options.audio ?? null;
     if (this.#element !== null) {
@@ -217,6 +254,7 @@ export class Player {
     const stream = options.events ?? events;
     stream.on('acquisition.updated', (event) => this.#onServerEvent(event));
     stream.on('track.availability', (event) => this.#onServerEvent(event));
+    stream.on('track.upgraded', (event) => this.#onUpgraded(event));
     stream.on('queue.prefetch', (event) => this.#onServerEvent(event));
     stream.on('system.notice', (event) => {
       if (event.data.code === EVENTS_LOST_CODE) {
@@ -488,8 +526,7 @@ export class Player {
     // Before a restore has started anything, and while another track is being
     // acquired, there is no element position for this track, so the position
     // the bar shows decides whether this restarts the track.
-    const position =
-      this.#loadedId === before.id ? this.#audioElement().currentTime : this.positionSecs;
+    const position = this.#loadedId === before.id ? this.#position() : this.positionSecs;
     this.queue.previous(position);
     if (this.queue.current?.id === before.id) {
       // The same track restarts, so a restored position must not come back.
@@ -512,6 +549,10 @@ export class Player {
     const element = this.#audioElement();
     element.pause();
     element.currentTime = 0;
+    this.#timeBase = 0;
+    this.#fastStartId = null;
+    this.#handoffTrack = null;
+    this.#streamGeneration += 1;
     this.positionSecs = 0;
     this.#resumed = null;
     this.#acquire.clear();
@@ -540,9 +581,29 @@ export class Player {
       return;
     }
     const element = this.#audioElement();
-    const end = Number.isFinite(element.duration) ? element.duration : positionSecs;
+    const end = Number.isFinite(element.duration)
+      ? this.#timeBase + element.duration
+      : this.durationSecs > 0
+        ? this.durationSecs
+        : positionSecs;
     const position = Math.min(Math.max(positionSecs, 0), end);
+    if (this.#timeBase > 0 && position >= this.#timeBase) {
+      element.currentTime = position - this.#timeBase;
+      this.positionSecs = position;
+      this.#persistPlayback(position);
+      return;
+    }
+    if (this.#timeBase > 0) {
+      // Before the handoff stream's start offset, only a fresh stream from
+      // the requested position can serve the target.
+      const item = this.queue.current;
+      if (item !== null && item.id === this.#loadedId) {
+        this.#start(item, position);
+        return;
+      }
+    }
     element.currentTime = position;
+    this.positionSecs = position;
     this.#persistPlayback(position);
   }
 
@@ -628,24 +689,47 @@ export class Player {
    * @returns Nothing.
    */
   #adopt(element: AudioLike): void {
-    element.addEventListener('timeupdate', () => this.#onTimeUpdate());
-    element.addEventListener('ended', () => this.#onEnded());
-    element.addEventListener('play', () => {
-      this.playing = true;
-      this.#media.syncState(this.playing);
-    });
-    element.addEventListener('pause', () => {
-      this.playing = false;
-      this.#media.syncState(this.playing);
-      // A pause the element reports for a track the queue has already left is
-      // the previous stream stopping, not this item's position.
-      if (this.#loadedId === null || this.#loadedId !== this.queue.current?.id) {
-        return;
+    const handlers: { type: string; listener: (event: Event) => void }[] = [
+      { type: 'timeupdate', listener: () => this.#onTimeUpdate() },
+      { type: 'ended', listener: () => this.#onEnded() },
+      {
+        type: 'play',
+        listener: () => {
+          this.playing = true;
+          this.#media.syncState(this.playing);
+        }
+      },
+      {
+        type: 'pause',
+        listener: () => {
+          this.playing = false;
+          this.#media.syncState(this.playing);
+          // A pause the element reports for a track the queue has already left
+          // is the previous stream stopping, not this item's position.
+          if (this.#loadedId === null || this.#loadedId !== this.queue.current?.id) {
+            return;
+          }
+          this.#persistPlayback();
+          this.#saved.schedule();
+        }
+      },
+      { type: 'error', listener: () => this.#onError() }
+    ];
+    for (const { type, listener } of handlers) {
+      element.addEventListener(type, listener);
+      this.#attached.push({ type, listener });
+    }
+  }
+
+  /** Removes the current element's listeners before it is retired. */
+  #detach(): void {
+    const element = this.#element;
+    if (element !== null) {
+      for (const { type, listener } of this.#attached) {
+        element.removeEventListener(type, listener);
       }
-      this.#persistPlayback();
-      this.#saved.schedule();
-    });
-    element.addEventListener('error', () => this.#onError());
+    }
+    this.#attached = [];
   }
 
   /**
@@ -655,13 +739,17 @@ export class Player {
    */
   #audioElement(): AudioLike {
     if (this.#element === null) {
-      const element = new Audio();
-      element.preload = 'auto';
+      const element = this.#createAudio();
       this.#element = element;
       this.#adopt(element);
       this.#applyVolume();
     }
     return this.#element;
+  }
+
+  /** Returns the current position in the track, in seconds. */
+  #position(): number {
+    return this.#timeBase + this.#audioElement().currentTime;
   }
 
   /** Writes the volume and mute choice onto the element. */
@@ -700,6 +788,10 @@ export class Player {
     this.#acquire.clear();
     this.#media.syncState(false);
     this.#loadedId = null;
+    this.#timeBase = 0;
+    this.#fastStartId = null;
+    this.#handoffTrack = null;
+    this.#streamGeneration += 1;
     this.streamFailure = false;
     this.playing = false;
     if (stored === null) {
@@ -779,6 +871,10 @@ export class Player {
     }
     this.#element?.pause();
     this.#loadedId = null;
+    this.#timeBase = 0;
+    this.#fastStartId = null;
+    this.#handoffTrack = null;
+    this.#streamGeneration += 1;
     this.streamFailure = false;
     this.playing = false;
     this.#media.syncState(false);
@@ -789,18 +885,22 @@ export class Player {
   }
 
   /**
-   * Plays the track an acquisition produced, when the user still waits for it.
+   * Starts the track an acquisition made playable, when the user still waits
+   * for it.
    *
-   * The track keeps the id the user asked for from the request to the stream,
-   * so every later lookup and the stored playback name the same row
-   * (A-web-player-3).
+   * A playable fast-start file starts at once as a progressive stream, and
+   * the lossless handoff follows on `track.upgraded`. A stored file starts
+   * normally. The track keeps the id the user asked for from the request to
+   * the stream, so every later lookup and the stored playback name the same
+   * row (A-web-player-3).
    *
+   * @param mode Whether a stored file or a fast-start file is ready.
    * @returns Nothing.
    */
-  #onAcquired(): void {
+  #onAcquired(mode: AcquireMode): void {
     const item = this.queue.current;
     if (item !== null && item.id === this.#acquire.requestedId) {
-      this.#start(item, 0);
+      this.#start(item, 0, mode === 'fast-start');
     }
   }
 
@@ -810,11 +910,18 @@ export class Player {
    * @param item The track to play.
    * @param positionSecs The position to start from, in seconds; the beginning
    *   when absent.
+   * @param fastStart Whether to load the progressive fast-start stream.
    * @returns Nothing.
    */
-  #start(item: QueueItem, positionSecs = 0): void {
+  #start(item: QueueItem, positionSecs = 0, fastStart = false): void {
     const element = this.#audioElement();
-    const source = streamSource(item, (type) => element.canPlayType(type));
+    const source = fastStart
+      ? { url: fastStartUrl(item.id), format: 'mp3' as const }
+      : streamSource(item, (type) => element.canPlayType(type));
+    this.#streamGeneration += 1;
+    this.#handoffTrack = null;
+    this.#timeBase = 0;
+    this.#fastStartId = fastStart ? item.id : null;
     this.#format = source.format;
     this.#retried = false;
     this.#scrobbled = false;
@@ -965,6 +1072,96 @@ export class Player {
   }
 
   /**
+   * Reacts to a track's replacement file arriving.
+   *
+   * When the current track is playing from its fast-start file, the lossless
+   * stream starts on a second element at the aligned position and the two are
+   * crossfaded. Any other upgrade leaves the player alone.
+   *
+   * @param event The upgrade event.
+   * @returns Nothing.
+   */
+  #onUpgraded(event: EventOf<'track.upgraded'>): void {
+    const item = this.queue.current;
+    if (
+      item === null ||
+      item.id !== event.data.trackId ||
+      this.#fastStartId !== item.id ||
+      this.#loadedId !== item.id ||
+      this.#handoffTrack === item.id
+    ) {
+      return;
+    }
+    void this.#handoff(item, event.data.alignOffsetMs ?? 0);
+  }
+
+  /**
+   * Crossfades from the progressive fast-start stream to the lossless file.
+   *
+   * The incoming element starts at `lossless_position = fast_position +
+   * align_offset_ms`, the alignment the server reported. A failed or stale
+   * handoff leaves the progressive stream playing to its end.
+   *
+   * @param item The track being handed off.
+   * @param alignOffsetMs The server's alignment offset in milliseconds.
+   * @returns Nothing.
+   */
+  async #handoff(item: QueueItem, alignOffsetMs: number): Promise<void> {
+    const generation = this.#streamGeneration;
+    this.#handoffTrack = item.id;
+    const from = this.#audioElement();
+    const losslessPosition = Math.max(0, this.#position() + alignOffsetMs / 1000);
+    const to = this.#createAudio();
+    to.volume = this.volume;
+    to.muted = this.muted;
+    to.src = handoffUrl(item.id, losslessPosition);
+    try {
+      await to.play();
+      if (
+        generation !== this.#streamGeneration ||
+        this.queue.current?.id !== item.id ||
+        this.#fastStartId !== item.id
+      ) {
+        to.pause();
+        this.#crossfader.release(to);
+        return;
+      }
+      await this.#crossfader.crossfade(from, to, HANDOFF_CROSSFADE_SECS);
+      if (
+        generation !== this.#streamGeneration ||
+        this.queue.current?.id !== item.id ||
+        this.#fastStartId !== item.id
+      ) {
+        to.pause();
+        this.#crossfader.release(to);
+        return;
+      }
+      this.#detach();
+      this.#crossfader.release(from);
+      from.pause();
+      this.#element = to;
+      this.#timeBase = losslessPosition;
+      this.#fastStartId = null;
+      this.#loadedId = item.id;
+      this.#retried = false;
+      this.#format = 'mp3';
+      this.#adopt(to);
+      this.playing = true;
+      this.#media.syncState(true);
+      this.positionSecs = this.#position();
+      this.#persistPlayback();
+    } catch {
+      // The progressive stream stays playable if the handoff cannot start.
+      to.pause();
+      this.#crossfader.release(to);
+    } finally {
+      if (this.#handoffTrack === item.id) {
+        this.#handoffTrack = null;
+      }
+    }
+  }
+
+  /**
    * Applies one server event.
    *
    * @param event The event to apply.
@@ -991,29 +1188,34 @@ export class Player {
       return;
     }
     const element = this.#audioElement();
-    this.positionSecs = element.currentTime;
+    const position = this.#position();
+    this.positionSecs = position;
     if (Number.isFinite(element.duration)) {
-      this.durationSecs = element.duration;
+      this.durationSecs = this.#timeBase + element.duration;
     }
-    if (!this.#scrobbled && scrobbleThresholdReached(element.currentTime, element.duration)) {
+    const duration = this.durationSecs > 0 ? this.durationSecs : element.duration;
+    if (!this.#scrobbled && scrobbleThresholdReached(position, duration)) {
       this.#scrobbled = true;
       void this.#submit(item.id, item.title, this.#startedAtMs ?? Date.now());
     }
-    this.#media.publishPosition(element.currentTime, element.duration);
+    this.#media.publishPosition(position, duration);
     if (
       this.#userId !== null &&
-      Math.abs(element.currentTime - this.#persistedPositionSecs) >= PLAYBACK_POSITION_WRITE_SECS
+      Math.abs(position - this.#persistedPositionSecs) >= PLAYBACK_POSITION_WRITE_SECS
     ) {
       this.#persistPlayback();
     }
   }
 
   /**
-   * Reacts to a stream that failed, retrying a stored file once as a transcode.
+   * Reacts to a stream that failed.
    *
-   * A second failure is a durable failure: the surfaces draw the retry disc
-   * from `streamFailure`, so the track stays playable without the bar claiming
-   * a pause it cannot do (A-web-player-7).
+   * A failed fast-start stream falls back once to the server's ordinary
+   * stream, which waits for the lossless file and lets the server switch. An
+   * ordinary stored file is retried once as a transcode. A second failure is a
+   * durable failure: the surfaces draw the retry disc from `streamFailure`, so
+   * the track stays playable without the bar claiming a pause it cannot do
+   * (A-web-player-7).
    *
    * @returns Nothing.
    */
@@ -1022,9 +1224,23 @@ export class Player {
     if (item === null || this.#loadedId === null || this.#loadedId !== item.id) {
       return;
     }
+    if (this.#fastStartId === item.id) {
+      this.#fastStartId = null;
+      this.#timeBase = 0;
+      this.#streamGeneration += 1;
+      this.#format = 'mp3';
+      this.#retried = false;
+      this.positionSecs = 0;
+      const element = this.#audioElement();
+      element.src = streamUrl(item.id, 'mp3');
+      element.currentTime = 0;
+      void this.#resume(element);
+      return;
+    }
     if (this.#format === 'raw' && !this.#retried) {
       this.#retried = true;
       this.#format = 'mp3';
+      this.#timeBase = 0;
       const element = this.#audioElement();
       element.src = streamUrl(item.id, 'mp3');
       void this.#resume(element);

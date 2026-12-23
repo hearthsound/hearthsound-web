@@ -75,6 +75,48 @@ export function streamSource(
 }
 
 /**
+ * Builds the URL of a fast-start stream.
+ *
+ * The stream asks for a 320 kbps MP3 of the progressive file while it grows.
+ * `hsHandoff=client` tells the server not to switch to the lossless file
+ * itself: the player switches on `track.upgraded` so the browser can crossfade
+ * between two elements.
+ *
+ * @param id The track's client id.
+ * @returns The same-origin fast-start stream URL.
+ */
+export function fastStartUrl(id: string): string {
+  return subsonic.binaryUrl('stream', {
+    id,
+    format: 'mp3',
+    maxBitRate: TRANSCODE_MAX_BITRATE_KBPS,
+    hearthsound: 1,
+    hsHandoff: 'client'
+  });
+}
+
+/**
+ * Builds the URL of the lossless handoff stream.
+ *
+ * The lossless file is transcoded to the same 320 kbps MP3 as the fast-start
+ * stream and starts at the aligned position, so the browser can fade between
+ * the two elements without a seam.
+ *
+ * @param id The track's client id.
+ * @param offsetSecs How far into the lossless track the stream starts, in
+ *   seconds.
+ * @returns The same-origin handoff stream URL.
+ */
+export function handoffUrl(id: string, offsetSecs: number): string {
+  return subsonic.binaryUrl('stream', {
+    id,
+    format: 'mp3',
+    maxBitRate: TRANSCODE_MAX_BITRATE_KBPS,
+    timeOffset: Math.max(0, offsetSecs).toFixed(3)
+  });
+}
+
+/**
  * Builds the URL of a cover image.
  *
  * @param id The entity's client id, which the image endpoint accepts.

@@ -42,4 +42,11 @@ export interface AudioLike {
    * @param listener The listener to call.
    */
   addEventListener(type: string, listener: (event: Event) => void): void;
+  /**
+   * Unregisters a media event listener.
+   *
+   * @param type The event name.
+   * @param listener The listener to remove.
+   */
+  removeEventListener(type: string, listener: (event: Event) => void): void;
 }

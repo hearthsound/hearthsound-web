@@ -39,6 +39,10 @@ const SETTING_NAMES: Readonly<Record<string, string>> = {
   'acquisition.max_concurrent': 'Downloads at once',
   'acquisition.unavailable_cooldown_hours': 'Retry unavailable songs after',
   'acquisition.verify.fingerprint': 'Verify downloads by fingerprint',
+  'acquisition.fast_start.enabled': 'Start playing while downloading',
+  'acquisition.fast_start.instance': 'Fast-start download service',
+  'acquisition.fast_start.when': 'When to start playing early',
+  'acquisition.fast_start.eta_threshold_secs': 'Longest wait before starting early',
   'prefetch.enabled': 'Prefetch upcoming songs',
   'prefetch.lookahead': 'Songs to prefetch',
   'stream.max_concurrent_transcodes': 'Transcodes at once',
@@ -114,7 +118,9 @@ const CHOICE_LABELS: Readonly<Record<string, string>> = {
   disabled: 'Disabled',
   acquire: 'Acquire',
   upload: 'Upload',
-  download: 'Download'
+  download: 'Download',
+  always: 'Always',
+  if_eta_exceeds: 'When the lossless download would take longer'
 };
 
 /**
