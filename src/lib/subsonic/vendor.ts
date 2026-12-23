@@ -86,6 +86,17 @@ export interface VendorApi {
    * @returns Nothing.
    */
   reportPlayback(report: PlaybackReport): Promise<void>;
+  /**
+   * Asks the server to resolve the quick-start source of tracks a listener
+   * sees, so pressing play on one of them starts at once.
+   *
+   * Nothing is downloaded: the server only searches, in the background, and
+   * considers the first five ids.
+   *
+   * @param ids The tracks' client ids.
+   * @returns Nothing, once the server queued the searches.
+   */
+  prewarm(ids: readonly string[]): Promise<void>;
 }
 
 /** One OpenSubsonic playback report. */
@@ -141,5 +152,8 @@ export const vendor: VendorApi = {
       positionMs: Math.max(0, Math.round(report.positionMs)),
       ignoreScrobble: report.ignoreScrobble
     });
+  },
+  async prewarm(ids) {
+    await subsonic.post('hsPrewarm', { id: [...ids] });
   }
 };

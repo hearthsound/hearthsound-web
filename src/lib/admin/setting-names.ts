@@ -43,6 +43,7 @@ const SETTING_NAMES: Readonly<Record<string, string>> = {
   'acquisition.fast_start.instance': 'Fast-start download service',
   'acquisition.fast_start.when': 'When to start playing early',
   'acquisition.fast_start.eta_threshold_secs': 'Longest wait before starting early',
+  'acquisition.fast_start.prewarm': 'Find songs on screen before they are played',
   'prefetch.enabled': 'Prefetch upcoming songs',
   'prefetch.lookahead': 'Songs to prefetch',
   'stream.max_concurrent_transcodes': 'Transcodes at once',

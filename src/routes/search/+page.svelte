@@ -42,6 +42,7 @@
   import { getShellNavigation } from '#lib/shell-navigation';
   import { availability } from '#lib/stores/availability.svelte';
   import { toasts } from '#lib/stores/toasts.svelte';
+  import Banner from '#lib/ui/Banner.svelte';
   import Button from '#lib/ui/Button.svelte';
   import PageHeader from '#lib/ui/PageHeader.svelte';
   import SectionHeader from '#lib/ui/SectionHeader.svelte';
@@ -81,6 +82,8 @@
   let resultQuery = $state<string | null>(null);
   let loading = $state((page.url.searchParams.get('q') ?? '').trim() !== '');
   let failure = $state<string | null>(null);
+  /** Whether a music source did not answer, so the results may miss songs. */
+  let incomplete = $state(false);
 
   let generation = 0;
 
@@ -117,6 +120,7 @@
       artists = [];
       resultQuery = null;
       failure = null;
+      incomplete = false;
       loading = false;
       return;
     }
@@ -171,6 +175,7 @@
       tracks = answer.tracks;
       albums = answer.albums;
       artists = answer.artists;
+      incomplete = answer.incomplete;
       availability.remember(tracks);
       membership.remember([...albums, ...artists, ...tracks]);
       resultQuery = text;
@@ -183,6 +188,7 @@
       tracks = [];
       albums = [];
       artists = [];
+      incomplete = false;
       resultQuery = null;
       failure = error instanceof Error ? error.message : 'The search could not be run.';
       loading = false;
@@ -363,9 +369,20 @@
     level={2}
     icon="adwaita-search"
     title="No Results"
-    text={`Nothing matched "${resultQuery}". Check the spelling, or try fewer words.`}
+    text={incomplete
+      ? `Some music sources did not answer in time, so nothing was found for "${resultQuery}". Try again in a moment.`
+      : `Nothing matched "${resultQuery}". Check the spelling, or try fewer words.`}
+    action={incomplete ? retryAction : undefined}
   />
 {:else if resultQuery !== null}
+  {#if incomplete}
+    <Banner
+      class="search-incomplete"
+      level="warning"
+      text="Some music sources did not answer in time, so these results may be missing songs."
+      actions={retryAction}
+    />
+  {/if}
   <div class="hs-top-result-row search-top">
     <div class="top-result">
       <SectionHeader title="Top Result" level={2} />
@@ -425,6 +442,11 @@
   :global(.search-header .hs-page-actions) {
     flex: 1;
     min-width: 0;
+  }
+
+  /* The notice that a source did not answer sits above the results. */
+  :global(.search-incomplete) {
+    margin-block: var(--hs-space-3) var(--hs-space-6);
   }
 
   /* The idle page keeps the content column's minimum without inventing copy. */

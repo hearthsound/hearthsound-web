@@ -46,6 +46,9 @@
   /** The page's grid, which the placeholders measure. */
   let grid = $state<HTMLDivElement>();
 
+  /** Whether a music source did not answer the first page, so it may miss entries. */
+  let incomplete = $state(false);
+
   const title = $derived(kind === 'albums' ? 'Albums' : 'Artists');
   const query = $derived((page.url.searchParams.get('q') ?? '').trim());
   const active = $derived(kind === 'albums' ? albums : artists);
@@ -80,6 +83,9 @@
         limit: PAGE_SIZE,
         ...(cursor === undefined ? {} : { cursor })
       });
+      if (cursor === undefined) {
+        incomplete = answer.incomplete;
+      }
       availability.remember(answer.tracks);
       membership.remember(answer.albums);
       return { items: answer.albums, next: answer.nextCursor };
@@ -99,6 +105,9 @@
         limit: PAGE_SIZE,
         ...(cursor === undefined ? {} : { cursor })
       });
+      if (cursor === undefined) {
+        incomplete = answer.incomplete;
+      }
       membership.remember(answer.artists);
       return { items: answer.artists, next: answer.nextCursor };
     };
@@ -143,7 +152,9 @@
     level={2}
     icon="adwaita-search"
     title="No Results"
-    text={`Nothing matched "${query}". Check the spelling, or try fewer words.`}
+    text={incomplete
+      ? `Some music sources did not answer in time, so nothing was found for "${query}". Try again in a moment.`
+      : `Nothing matched "${query}". Check the spelling, or try fewer words.`}
   />
 {:else}
   <EndlessLoader onmore={() => void active.loadMore()} busy={active.loading} done={active.done}>

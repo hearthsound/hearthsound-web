@@ -41,6 +41,8 @@ export interface AcquisitionUpdatedPayload {
   instance?: string;
   /** Why the acquisition failed, when it has failed. */
   failureReason?: FailureReason;
+  /** What the server tried before the acquisition failed, in plain words. */
+  failureDetail?: string;
   /** Whether the acquisition waits for a download source rather than running. */
   awaitingSource?: boolean;
   /** Whether a fast-start file is playable now. */

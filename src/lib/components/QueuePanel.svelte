@@ -11,6 +11,8 @@
   import { formatDuration } from '#lib/format';
   import { prefetchPill } from '#lib/player/fetch';
   import { player } from '#lib/player/player.svelte';
+  import { prewarmer } from '#lib/player/prewarm';
+  import { availability } from '#lib/stores/availability.svelte';
   import type { QueueItem } from '#lib/player/queue.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import Pill from '#lib/ui/Pill.svelte';
@@ -35,6 +37,30 @@
       .filter((part) => part !== '')
       .join(', ');
   }
+
+  /**
+   * Returns whether playing a queued track fetches it: the server holds no
+   * file, or it could not fetch it before and its cooldown may have passed.
+   *
+   * @param item The row's track.
+   * @returns `true` when playing it fetches it first.
+   */
+  function isRemote(item: QueueItem): boolean {
+    return ['remote', 'unavailable'].includes(
+      availability.get(item.id) ?? (item.contentType ? 'local' : 'remote')
+    );
+  }
+
+  // The upcoming remote rows are named to the server, which finds their
+  // quick-start sources before anyone presses one.
+  $effect(() => {
+    prewarmer.view(
+      player.queue.items
+        .slice(player.queue.currentIndex + 1)
+        .filter(isRemote)
+        .map((item) => item.id)
+    );
+  });
 </script>
 
 <div class="hs-now-playing__panel">

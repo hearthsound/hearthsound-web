@@ -157,6 +157,26 @@ describe('acquisition flow', () => {
     expect(ready).not.toHaveBeenCalled();
   });
 
+  it('says what the server tried when it recorded it', async () => {
+    const { flow, failed } = rig();
+
+    await flow.request('tr_1');
+    flow.apply(
+      acquisitionEvent({
+        acquisitionId: 'ac_1',
+        targetId: 'tr_1',
+        state: 'failed',
+        priority: 'play',
+        failureReason: 'no-candidates',
+        failureDetail: 'Searched yt-dlp: found 3, none close enough.'
+      })
+    );
+
+    expect(failed).toHaveBeenCalledWith(
+      'Could not get this song: no source has it. Searched yt-dlp: found 3, none close enough.'
+    );
+  });
+
   it('reports a cancellation without calling it a failure', async () => {
     const { flow, failed } = rig();
 

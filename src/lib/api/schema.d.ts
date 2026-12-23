@@ -3120,6 +3120,11 @@ export interface components {
             /** @description Matching artists, best first. */
             artists: components["schemas"]["ArtistSummary"][];
             /**
+             * @description Whether the catalog sources were asked and none answered in time, so
+             *     the hits are the library's alone and the search is worth repeating.
+             */
+            incomplete: boolean;
+            /**
              * @description The continuation of the one kind the request narrowed to, when more of
              *     its hits remain; `null` otherwise.
              */

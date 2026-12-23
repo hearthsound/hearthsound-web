@@ -305,6 +305,19 @@ export class FakeVendor implements VendorApi {
   async reportPlayback(report: PlaybackReport): Promise<void> {
     this.reports.push(report);
   }
+
+  /** The ids of every prewarm request, one list per request. */
+  prewarms: string[][] = [];
+
+  /**
+   * Records one prewarm request.
+   *
+   * @param ids The ids the request named.
+   * @returns Nothing.
+   */
+  async prewarm(ids: readonly string[]): Promise<void> {
+    this.prewarms.push([...ids]);
+  }
 }
 
 /** A storage a test can inspect. */

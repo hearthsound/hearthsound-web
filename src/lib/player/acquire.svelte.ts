@@ -188,7 +188,11 @@ export class AcquireFlow {
       return;
     }
     if (row.state === 'failed' || row.state === 'cancelled') {
-      this.#fail(id, row.failureReason ?? (row.state === 'cancelled' ? 'cancelled' : null));
+      this.#fail(
+        id,
+        row.failureReason ?? (row.state === 'cancelled' ? 'cancelled' : null),
+        row.failureDetail
+      );
       return;
     }
     if (row.state === 'completed') {
@@ -234,7 +238,7 @@ export class AcquireFlow {
         return;
       }
       if (event.data.state === 'failed' || event.data.state === 'cancelled') {
-        this.#fail(status.requestedId, event.data.failureReason ?? null);
+        this.#fail(status.requestedId, event.data.failureReason ?? null, event.data.failureDetail);
         return;
       }
       if (event.data.fastStart === true) {
@@ -323,16 +327,19 @@ export class AcquireFlow {
    * Ends the flow as failed.
    *
    * A cancellation is not reported to the user as a failure, because the user
-   * asked for it.
+   * asked for it. The toast names the reason and, when the server recorded
+   * it, what it tried: where it searched and how close the nearest result came.
    *
    * @param requestedId The id the user asked to play.
    * @param reason Why the acquisition failed.
+   * @param detail What the server tried, in plain words, when it said.
    * @returns Nothing.
    */
-  #fail(requestedId: string, reason: FailureReason | null): void {
+  #fail(requestedId: string, reason: FailureReason | null, detail?: string): void {
     this.status = { kind: 'failed', requestedId, reason };
     if (reason !== 'cancelled') {
-      this.#onFailed(failureLabel(reason));
+      const label = failureLabel(reason);
+      this.#onFailed(detail === undefined || detail === '' ? label : `${label} ${detail}`);
     }
   }
 }

@@ -31,6 +31,8 @@
   import { navigate, routeHref } from '#lib/navigation';
   import { albumHref, artistHref } from '#lib/paths';
   import { player } from '#lib/player/player.svelte';
+  import { prewarmer } from '#lib/player/prewarm';
+  import { availability } from '#lib/stores/availability.svelte';
   import { toasts } from '#lib/stores/toasts.svelte';
   import { libraryApi } from '#lib/subsonic/library';
   import type { Playlist } from '#lib/subsonic/types';
@@ -104,6 +106,31 @@
   const artistPage = $derived(
     song.artistId === undefined || song.artistId === '' ? undefined : artistHref(song.artistId)
   );
+  /**
+   * Whether playing the track fetches it: the server holds no file, or it could
+   * not fetch it before and its cooldown may have passed, which the server
+   * checks.
+   */
+  const remote = $derived(
+    ['remote', 'unavailable'].includes(
+      availability.get(song.id) ?? (song.contentType ? 'local' : 'remote')
+    )
+  );
+
+  // A remote row coming into view is named to the server, which finds its
+  // quick-start source before anyone presses play.
+  $effect(() => {
+    if (remote) {
+      prewarmer.row(song.id);
+    }
+  });
+
+  /** Names the track at once when the pointer or the focus reaches its row. */
+  function warm(): void {
+    if (remote) {
+      prewarmer.focus(song.id);
+    }
+  }
 
   let creating = $state(false);
 
@@ -132,6 +159,8 @@
   class="hs-track-row {context === 'list' ? '' : `hs-track-row--${context}`}"
   class:hs-track-row--current={current}
   aria-current={current ? 'true' : undefined}
+  onpointerenter={warm}
+  onfocusin={warm}
 >
   <!-- One button covers the whole row, so a press anywhere in it plays the track;
        the actions above it take their own presses (row-click). -->

@@ -200,6 +200,11 @@ export interface SearchView {
   tracks: TrackSummary[];
   /** The continuation of the one kind the request narrowed to, or `null`. */
   nextCursor: string | null;
+  /**
+   * Whether the catalog sources were asked and none answered in time, so the
+   * hits are the library's alone and the search is worth repeating.
+   */
+  incomplete: boolean;
 }
 
 /** How the entity index queue stands. */
