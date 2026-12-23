@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-23
+
+### Added
+
+- A song from a source that can stream while downloading starts playing before the download finishes: the seek bar shows the audio received so far, the current queue row shows the download percentage, and the player moves to the stored file when it is ready.
+- A failed fetch toast is one sentence; a Details button opens the full explanation from the server, naming where it searched and why copies were not used.
+- When a download fails before the song finishes, the player falls back to the ordinary stream instead of ending the song early.
+
+### Changed
+
+- Toasts wrap onto more lines when a sentence needs them, instead of being cut off.
+
 ## [0.5.2] - 2026-12-23
 
 Only the song you point at is prepared for a quick start, so the server's hourly searches last; preparing whole lists is now a choice on the account page.

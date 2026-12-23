@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { fetchFailed, fetchView, playDisc, prefetchPill } from './fetch';
+import { fetchFailed, fetchView, growingPill, playDisc, prefetchPill } from './fetch';
 import type { FetchView } from './fetch';
 
 describe('fetch failed', () => {
@@ -178,5 +178,35 @@ describe('queue row pill', () => {
       glyph: 'adwaita-remove',
       label: 'Not prefetched'
     });
+  });
+});
+
+describe('growing pill', () => {
+  it('shows the download progress of the growing row', () => {
+    const view = {
+      id: 'tr_1',
+      kind: 'progressive' as const,
+      percent: 42,
+      stored: false,
+      receivedSecs: 30
+    };
+    expect(growingPill(view, 'tr_1')).toEqual({
+      tone: 'accent',
+      glyph: 'adwaita-acquire',
+      label: 'Downloading 42%'
+    });
+  });
+
+  it('is hidden once the stored file is ready or for another row', () => {
+    const view = {
+      id: 'tr_1',
+      kind: 'progressive' as const,
+      percent: 42,
+      stored: false,
+      receivedSecs: 30
+    };
+    expect(growingPill(null, 'tr_1')).toBeNull();
+    expect(growingPill(view, 'tr_2')).toBeNull();
+    expect(growingPill({ ...view, stored: true }, 'tr_1')).toBeNull();
   });
 });

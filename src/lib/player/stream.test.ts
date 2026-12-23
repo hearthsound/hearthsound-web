@@ -4,7 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { fastStartUrl, handoffUrl, streamSource, streamUrl } from './stream';
+import { growingStreamUrl, handoffUrl, streamSource, streamUrl } from './stream';
 
 /**
  * Reads a media URL into its parts.
@@ -36,8 +36,8 @@ describe('stream URLs', () => {
     expect(url.searchParams.get('maxBitRate')).toBe('320');
   });
 
-  it('asks for a fast-start stream that leaves the handoff to the client', () => {
-    const url = parse(fastStartUrl('tr_1'));
+  it('asks for a growing stream that leaves the handoff to the client', () => {
+    const url = parse(growingStreamUrl('tr_1'));
 
     expect(url.pathname).toBe('/rest/stream');
     expect(url.searchParams.get('id')).toBe('tr_1');

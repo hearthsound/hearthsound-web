@@ -12,6 +12,7 @@ import type { IconName } from '@hearthsound/design/icons';
 import { prefetchLabel, progressLabel, waitingForSourceLabel } from '#lib/labels';
 import type { PrefetchProgress, ProgressState } from '#lib/labels';
 import type { FailureReason } from '#lib/subsonic/types';
+import type { GrowingView } from './growing';
 import { acquisitionIsTerminal } from '#lib/subsonic/types';
 import type { PillTone } from '#lib/ui/Pill.svelte';
 import type { PlayState } from '#lib/ui/PlayButton.svelte';
@@ -159,4 +160,23 @@ export function prefetchPill(progress: PrefetchProgress): FetchPill {
     return { tone: 'neutral', glyph: 'adwaita-queue', label };
   }
   return { tone: 'neutral', glyph: 'adwaita-remove', label };
+}
+
+/**
+ * Returns the pill of the current queue row while its growing stream plays.
+ *
+ * @param view The growing stream the player is playing, or `null`.
+ * @param id The row's track id.
+ * @returns The download pill, or `null` when the row is not growing or its
+ *   stored file is already ready.
+ */
+export function growingPill(view: GrowingView | null, id: string): FetchPill | null {
+  if (view === null || view.id !== id || view.stored) {
+    return null;
+  }
+  return {
+    tone: 'accent',
+    glyph: 'adwaita-acquire',
+    label: progressLabel({ state: 'downloading', percent: view.percent })
+  };
 }

@@ -26,7 +26,7 @@ import type {
 } from '#lib/subsonic/types';
 
 /** How the client starts a track once the acquisition makes it playable. */
-export type AcquireMode = 'stored' | 'fast-start';
+export type AcquireMode = 'stored' | 'fast-start' | 'progressive';
 
 /** What the client is doing about a track the user asked to play. */
 export type AcquireStatus =
@@ -52,16 +52,17 @@ export interface AcquireFlowOptions {
   /**
    * Called once the track is playable.
    *
-   * @param mode Whether the stored file or a playable fast-start file is ready.
+   * @param mode Whether the stored file or a playable growing file is ready.
    * @returns Nothing.
    */
   onReady(mode: AcquireMode): void;
   /**
    * Called with a message when the acquisition failed.
    *
-   * @param message The failure text.
+   * @param message The one-sentence failure text.
+   * @param details What the server tried, shown behind a Details action.
    */
-  onFailed(message: string): void;
+  onFailed(message: string, details?: string): void;
 }
 
 /**
@@ -92,7 +93,7 @@ export class AcquireFlow {
 
   readonly #api: VendorApi;
   readonly #onReady: (mode: AcquireMode) => void;
-  readonly #onFailed: (message: string) => void;
+  readonly #onFailed: (message: string, details?: string) => void;
 
   /**
    * The request the flow is answering, bumped by every new request and by
@@ -199,6 +200,10 @@ export class AcquireFlow {
       this.#ready(id, 'stored');
       return;
     }
+    if (row.progressive === true) {
+      this.#ready(id, 'progressive');
+      return;
+    }
     if (row.fastStart === true) {
       this.#ready(id, 'fast-start');
       return;
@@ -239,6 +244,10 @@ export class AcquireFlow {
       }
       if (event.data.state === 'failed' || event.data.state === 'cancelled') {
         this.#fail(status.requestedId, event.data.failureReason ?? null, event.data.failureDetail);
+        return;
+      }
+      if (event.data.progressive === true) {
+        this.#ready(status.requestedId, 'progressive');
         return;
       }
       if (event.data.fastStart === true) {
@@ -291,6 +300,10 @@ export class AcquireFlow {
         this.#ready(status.requestedId, 'stored');
         return;
       }
+      if (entry.progressive === true) {
+        this.#ready(status.requestedId, 'progressive');
+        return;
+      }
       if (entry.fastStart === true) {
         this.#ready(status.requestedId, 'fast-start');
         return;
@@ -315,7 +328,7 @@ export class AcquireFlow {
    * Ends the flow as playable.
    *
    * @param requestedId The id the user asked to play.
-   * @param mode Whether the stored file or a fast-start file is playable.
+   * @param mode Whether the stored file or a growing file is playable.
    * @returns Nothing.
    */
   #ready(requestedId: string, mode: AcquireMode): void {
@@ -339,7 +352,11 @@ export class AcquireFlow {
     this.status = { kind: 'failed', requestedId, reason };
     if (reason !== 'cancelled') {
       const label = failureLabel(reason);
-      this.#onFailed(detail === undefined || detail === '' ? label : `${label} ${detail}`);
+      if (detail === undefined || detail === '') {
+        this.#onFailed(label);
+      } else {
+        this.#onFailed(label, detail);
+      }
     }
   }
 }

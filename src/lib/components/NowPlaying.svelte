@@ -305,6 +305,7 @@
           label="Seek"
           value={position}
           max={duration}
+          buffer={player.growing?.receivedSecs}
           disabled={fetchState.fetching}
           valuetext="{formatDuration(position)} of {formatDuration(duration)}"
           onchange={(seconds) => player.seek(seconds)}

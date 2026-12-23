@@ -16,7 +16,7 @@ interface Rig {
   flow: AcquireFlow;
   vendor: FakeVendor;
   ready: Mock<() => void>;
-  failed: Mock<(message: string) => void>;
+  failed: Mock<(message: string, details?: string) => void>;
 }
 
 /**
@@ -138,6 +138,56 @@ describe('acquisition flow', () => {
     expect(ready).toHaveBeenCalledWith('fast-start');
   });
 
+  it('plays a progressive download at once while it keeps downloading', async () => {
+    const { flow, vendor, ready } = rig();
+    vendor.acquisitions = [
+      {
+        id: 'ac_1',
+        targetId: 'tr_9',
+        state: 'downloading',
+        priority: 'play',
+        percent: 10,
+        progressive: true,
+        fastStart: true
+      }
+    ];
+
+    await flow.request('tr_9');
+
+    expect(flow.status).toEqual({ kind: 'ready', requestedId: 'tr_9', mode: 'progressive' });
+    expect(ready).toHaveBeenCalledWith('progressive');
+  });
+
+  it('switches to the progressive download when an acquisition event reports it playable', async () => {
+    const { flow, ready } = rig();
+    await flow.request('tr_9');
+
+    flow.apply(
+      acquisitionEvent({
+        acquisitionId: 'ac_1',
+        targetId: 'tr_9',
+        state: 'downloading',
+        priority: 'play',
+        percent: 10,
+        progressive: true
+      })
+    );
+
+    expect(flow.status).toEqual({ kind: 'ready', requestedId: 'tr_9', mode: 'progressive' });
+    expect(ready).toHaveBeenCalledWith('progressive');
+  });
+
+  it('offers the progressive download from the availability resync', async () => {
+    const { flow, vendor, ready } = rig();
+    await flow.request('tr_9');
+    vendor.availability = [{ id: 'tr_9', state: 'acquiring', inLibrary: false, progressive: true }];
+
+    await flow.resync();
+
+    expect(flow.status).toEqual({ kind: 'ready', requestedId: 'tr_9', mode: 'progressive' });
+    expect(ready).toHaveBeenCalledWith('progressive');
+  });
+
   it('names the reason when the acquisition fails, and plays nothing', async () => {
     const { flow, ready, failed } = rig();
 
@@ -173,7 +223,8 @@ describe('acquisition flow', () => {
     );
 
     expect(failed).toHaveBeenCalledWith(
-      'Could not get this song: no source has it. Searched yt-dlp: found 3, none close enough.'
+      'Could not get this song: no source has it.',
+      'Searched yt-dlp: found 3, none close enough.'
     );
   });
 

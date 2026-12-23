@@ -9,6 +9,8 @@
 <script lang="ts">
   import { TOAST_LIFETIME_MS, toasts } from '#lib/stores/toasts.svelte';
   import type { ToastLevel } from '#lib/stores/toasts.svelte';
+  import Button from '#lib/ui/Button.svelte';
+  import Dialog from '#lib/ui/Dialog.svelte';
   import Toast from '#lib/ui/Toast.svelte';
   import type { ToastLevel as DesignToastLevel } from '#lib/ui/Toast.svelte';
 
@@ -20,16 +22,45 @@
   };
 
   const newest = $derived(toasts.items[toasts.items.length - 1]?.id);
+
+  /** The long form the Details dialog is showing, or `null` while it is closed. */
+  let open = $state<{ message: string; details: string } | null>(null);
 </script>
+
+{#snippet footer()}
+  <Button variant="suggested" onclick={() => (open = null)}>Close</Button>
+{/snippet}
 
 <div class="hs-toast-region" role="status" aria-label="Messages">
   {#each toasts.items as toast (toast.id)}
-    <Toast
-      message={toast.message}
-      level={LEVELS[toast.level]}
-      newest={toast.id === newest}
-      duration={TOAST_LIFETIME_MS}
-      onclose={() => toasts.dismiss(toast.id)}
-    />
+    {#if toast.details !== undefined}
+      <Toast
+        message={toast.message}
+        level={LEVELS[toast.level]}
+        newest={toast.id === newest}
+        duration={TOAST_LIFETIME_MS}
+        actionLabel="Details"
+        onaction={() => {
+          open = { message: toast.message, details: toast.details ?? '' };
+          toasts.dismiss(toast.id);
+        }}
+        onclose={() => toasts.dismiss(toast.id)}
+      />
+    {:else}
+      <Toast
+        message={toast.message}
+        level={LEVELS[toast.level]}
+        newest={toast.id === newest}
+        duration={TOAST_LIFETIME_MS}
+        onclose={() => toasts.dismiss(toast.id)}
+      />
+    {/if}
   {/each}
 </div>
+
+{#if open !== null}
+  <Dialog title="Details" onclose={() => (open = null)} {footer}>
+    <p>{open.message}</p>
+    <p>{open.details}</p>
+  </Dialog>
+{/if}

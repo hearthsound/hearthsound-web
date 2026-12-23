@@ -481,6 +481,8 @@ export interface AvailabilityEntry {
   parkReason?: ParkReason;
   /** Whether a fast-start file is playable now. */
   fastStart?: boolean;
+  /** Whether the acquisition's own download is playable while it grows. */
+  progressive?: boolean;
 }
 
 /** The payload of `hsGetAvailability`. */
@@ -515,6 +517,8 @@ export interface AcquisitionEntry {
   parkReason?: ParkReason;
   /** Whether a fast-start file is playable now. */
   fastStart?: boolean;
+  /** Whether the acquisition's own download is playable while it grows. */
+  progressive?: boolean;
 }
 
 /** One id a bulk write did not apply. */

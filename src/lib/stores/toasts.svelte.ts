@@ -19,8 +19,31 @@ export interface Toast {
   id: number;
   /** The severity the shell styles. */
   level: ToastLevel;
-  /** The message shown. */
+  /** The message shown, one sentence when the text had more. */
   message: string;
+  /** The rest of the text, shown through the toast's Details action. */
+  details?: string;
+}
+
+/**
+ * Splits a message at the first sentence boundary.
+ *
+ * A boundary is a period, exclamation mark or question mark followed by
+ * whitespace and a capital letter, digit, quote or opening parenthesis, so
+ * version numbers (`0.4.1`) and abbreviations (`e.g.`) stay whole. Text with
+ * no boundary stays one sentence with no rest.
+ *
+ * @param text The message to split.
+ * @returns The first sentence and the remaining text, trimmed.
+ */
+export function splitSentence(text: string): { sentence: string; rest: string } {
+  const trimmed = text.trim();
+  const match = /[.!?](?=\s+[A-Z0-9"'(])/.exec(trimmed);
+  if (match === null) {
+    return { sentence: trimmed, rest: '' };
+  }
+  const end = match.index + 1;
+  return { sentence: trimmed.slice(0, end).trim(), rest: trimmed.slice(end).trim() };
 }
 
 /** How long a toast stays on screen, in milliseconds (k20-r3). */
@@ -36,16 +59,25 @@ export class ToastStore {
   /**
    * Adds a message.
    *
-   * The message stays until it is dismissed; the view that draws it runs its
+   * The toast shows the first sentence of the message; any further sentences,
+   * and the explicit details after them, are kept for the Details action. The
+   * message stays until it is dismissed; the view that draws it runs its
    * lifetime (k20-r3).
    *
-   * @param message The message shown.
+   * @param message The message shown; only its first sentence is on the toast.
    * @param level The severity to style it with.
+   * @param details Additional explanation kept behind the Details action.
    * @returns The new toast's id.
    */
-  push(message: string, level: ToastLevel = 'info'): number {
+  push(message: string, level: ToastLevel = 'info', details?: string): number {
     const id = this.#nextId++;
-    this.items = [...this.items, { id, level, message }];
+    const split = splitSentence(message);
+    const detail = [split.rest, (details ?? '').trim()].filter((part) => part !== '').join(' ');
+    const toast: Toast = { id, level, message: split.sentence };
+    if (detail !== '') {
+      toast.details = detail;
+    }
+    this.items = [...this.items, toast];
     return id;
   }
 

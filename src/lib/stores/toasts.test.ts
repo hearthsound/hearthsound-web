@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FakeEventStream, noticeEvent } from '#lib/testing/event-stream';
-import { ToastStore, toasts } from './toasts.svelte';
+import { ToastStore, splitSentence, toasts } from './toasts.svelte';
 
 describe('toast stack', () => {
   beforeEach(() => {
@@ -86,5 +86,55 @@ describe('toast stack', () => {
     stack.apply(noticeEvent('Storage is full', undefined, 'error'));
 
     expect(stack.items.map((toast) => toast.level)).toEqual(['info', 'warn', 'error']);
+  });
+});
+
+describe('one-sentence toasts', () => {
+  it('splits a long message at its first sentence boundary', () => {
+    const stack = new ToastStore();
+
+    stack.push('Could not get this song: no source has it. Searched A: found 0.', 'error');
+
+    expect(stack.items.at(-1)).toEqual(
+      expect.objectContaining({
+        message: 'Could not get this song: no source has it.',
+        details: 'Searched A: found 0.'
+      })
+    );
+  });
+
+  it('keeps a single sentence whole without details', () => {
+    const stack = new ToastStore();
+
+    stack.push('Plugin 0.4.1 installed.');
+
+    expect(stack.items.at(-1)).toEqual(
+      expect.objectContaining({ message: 'Plugin 0.4.1 installed.' })
+    );
+    expect(stack.items.at(-1)?.details).toBeUndefined();
+  });
+
+  it('appends explicit details after the rest of the message', () => {
+    const stack = new ToastStore();
+
+    stack.push('Could not save the playlist. It was locked.', 'error', 'The folder is read-only.');
+
+    expect(stack.items.at(-1)).toEqual(
+      expect.objectContaining({
+        message: 'Could not save the playlist.',
+        details: 'It was locked. The folder is read-only.'
+      })
+    );
+  });
+
+  it('does not split a dotted number or abbreviation', () => {
+    expect(splitSentence('Plugin 0.4.1 installed.')).toEqual({
+      sentence: 'Plugin 0.4.1 installed.',
+      rest: ''
+    });
+    expect(splitSentence('e.g. this stays whole.')).toEqual({
+      sentence: 'e.g. this stays whole.',
+      rest: ''
+    });
   });
 });

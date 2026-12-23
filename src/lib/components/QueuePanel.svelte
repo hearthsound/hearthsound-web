@@ -9,7 +9,7 @@
 <script lang="ts">
   import CoverArt from '#lib/components/CoverArt.svelte';
   import { formatDuration } from '#lib/format';
-  import { prefetchPill } from '#lib/player/fetch';
+  import { growingPill, prefetchPill } from '#lib/player/fetch';
   import { player } from '#lib/player/player.svelte';
   import { prewarmer } from '#lib/player/prewarm';
   import { availability } from '#lib/stores/availability.svelte';
@@ -70,7 +70,11 @@
       {@const isCurrent = index === player.queue.currentIndex}
       {@const isPlayed = index < player.queue.currentIndex}
       {@const isUpcoming = index > player.queue.currentIndex}
-      {@const rowPill = isUpcoming ? prefetchPill(player.prefetch.stateFor(item.id)) : null}
+      {@const rowPill = isCurrent
+        ? growingPill(player.growing, item.id)
+        : isUpcoming
+          ? prefetchPill(player.prefetch.stateFor(item.id))
+          : null}
       <li
         class="hs-track-row hs-track-row--queue"
         class:hs-track-row--current={isCurrent}

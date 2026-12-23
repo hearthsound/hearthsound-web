@@ -75,17 +75,18 @@ export function streamSource(
 }
 
 /**
- * Builds the URL of a fast-start stream.
+ * Builds the URL of a growing stream.
  *
- * The stream asks for a 320 kbps MP3 of the progressive file while it grows.
- * `hsHandoff=client` tells the server not to switch to the lossless file
- * itself: the player switches on `track.upgraded` so the browser can crossfade
- * between two elements.
+ * The stream asks for a 320 kbps MP3 of the growing file, whether it is the
+ * acquisition's own progressive download or a fast-start copy, until it stops
+ * growing. `hsHandoff=client` tells the server not to switch to the lossless
+ * file itself: for a fast start the player switches on `track.upgraded` so the
+ * browser can crossfade between two elements.
  *
  * @param id The track's client id.
- * @returns The same-origin fast-start stream URL.
+ * @returns The same-origin growing stream URL.
  */
-export function fastStartUrl(id: string): string {
+export function growingStreamUrl(id: string): string {
   return subsonic.binaryUrl('stream', {
     id,
     format: 'mp3',
@@ -98,7 +99,7 @@ export function fastStartUrl(id: string): string {
 /**
  * Builds the URL of the lossless handoff stream.
  *
- * The lossless file is transcoded to the same 320 kbps MP3 as the fast-start
+ * The lossless file is transcoded to the same 320 kbps MP3 as the growing
  * stream and starts at the aligned position, so the browser can fade between
  * the two elements without a seam.
  *

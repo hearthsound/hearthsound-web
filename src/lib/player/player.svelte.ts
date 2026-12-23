@@ -61,8 +61,13 @@ import {
   writeStoredSettings
 } from './settings';
 import type { RepeatMode } from './settings';
-import { fastStartUrl, handoffUrl, streamSource, streamUrl } from './stream';
+import { attachMediaSource } from './growing';
+import type { AttachGrowing, GrowingStream, GrowingView } from './growing';
+import { handoffUrl, growingStreamUrl, streamSource, streamUrl } from './stream';
 import type { StreamFormat } from './stream';
+
+/** How early an `ended` event before the track's duration counts as a failed stream. */
+const EARLY_END_SECS = 2;
 
 /** Options of a {@link Player}. */
 export interface PlayerOptions {
@@ -74,6 +79,8 @@ export interface PlayerOptions {
   createAudio?: () => AudioLike;
   /** The crossfader that swaps playback between the two elements. */
   crossfader?: Crossfader;
+  /** Attaches a growing stream through MSE; `null` falls back to a plain element. */
+  attachGrowing?: AttachGrowing;
   /** The vendor calls to make. */
   api?: VendorApi;
   /** The event stream to follow. */
@@ -112,6 +119,8 @@ export class Player {
   readonly #saved: SavedQueueSync;
   readonly #createAudio: () => AudioLike;
   readonly #crossfader: Crossfader;
+  readonly #attachGrowing: AttachGrowing;
+  #growingStream: GrowingStream | null = null;
   #element: AudioLike | null;
   #format: StreamFormat = 'mp3';
   #retried = false;
@@ -184,6 +193,9 @@ export class Player {
   /** The duration of the current track in seconds, or 0 while unknown. */
   durationSecs = $state(0);
 
+  /** The growing stream being played, or `null` when the stored file plays. */
+  growing = $state<GrowingView | null>(null);
+
   /** The output volume, from 0 to 1 (k35, PLY-06). */
   volume = $state(1);
 
@@ -217,11 +229,12 @@ export class Player {
         return element;
       });
     this.#crossfader = options.crossfader ?? new WebAudioCrossfader();
+    this.#attachGrowing = options.attachGrowing ?? attachMediaSource;
     // The choices belong to an account, so they are read by `restorePlayback`.
     this.#acquire = new AcquireFlow({
       api: this.#api,
       onReady: (mode) => this.#onAcquired(mode),
-      onFailed: (message) => this.#toasts.push(message, 'error')
+      onFailed: (message, details) => this.#toasts.push(message, 'error', details)
     });
     this.#saved = new SavedQueueSync({
       api: this.#api,
@@ -549,6 +562,7 @@ export class Player {
     const element = this.#audioElement();
     element.pause();
     element.currentTime = 0;
+    this.#clearGrowing();
     this.#timeBase = 0;
     this.#fastStartId = null;
     this.#handoffTrack = null;
@@ -587,6 +601,32 @@ export class Player {
         ? this.durationSecs
         : positionSecs;
     const position = Math.min(Math.max(positionSecs, 0), end);
+    if (this.growing !== null && this.growing.id === this.#loadedId) {
+      const stream = this.#growingStream;
+      const current = this.#position();
+      const start = stream?.bufferedStart() ?? current;
+      const bufferedEnd = stream?.bufferedEnd() ?? current;
+      if (position >= start && position <= bufferedEnd) {
+        element.currentTime = position;
+        this.positionSecs = position;
+        this.#persistPlayback(position);
+        return;
+      }
+      if (this.growing.stored) {
+        const item = this.queue.current;
+        if (item !== null && item.id === this.#loadedId) {
+          this.#start(item, position);
+          return;
+        }
+      }
+      if (stream !== null) {
+        const clamped = Math.min(Math.max(position, start), bufferedEnd);
+        element.currentTime = clamped;
+        this.positionSecs = clamped;
+        this.#persistPlayback(clamped);
+      }
+      return;
+    }
     if (this.#timeBase > 0 && position >= this.#timeBase) {
       element.currentTime = position - this.#timeBase;
       this.positionSecs = position;
@@ -674,6 +714,17 @@ export class Player {
     if (this.#loadedId === null || this.#loadedId !== this.queue.current?.id) {
       return;
     }
+    if (
+      this.growing !== null &&
+      this.growing.id === this.#loadedId &&
+      !this.growing.stored &&
+      this.#position() < this.durationSecs - EARLY_END_SECS
+    ) {
+      // A growing stream that ends well before the track's duration is a
+      // stream the server cut off, not the end of the song.
+      this.#onError();
+      return;
+    }
     this.#reportStopped();
     if (this.repeat === 'song' && this.queue.current !== null) {
       this.#beginCurrent();
@@ -747,6 +798,18 @@ export class Player {
     return this.#element;
   }
 
+  /** Stops any attached growing stream, leaving the element to the caller. */
+  #closeGrowing(): void {
+    this.#growingStream?.close();
+    this.#growingStream = null;
+  }
+
+  /** Stops any growing stream and forgets the progress shown for it. */
+  #clearGrowing(): void {
+    this.#closeGrowing();
+    this.growing = null;
+  }
+
   /** Returns the current position in the track, in seconds. */
   #position(): number {
     return this.#timeBase + this.#audioElement().currentTime;
@@ -788,6 +851,7 @@ export class Player {
     this.#acquire.clear();
     this.#media.syncState(false);
     this.#loadedId = null;
+    this.#clearGrowing();
     this.#timeBase = 0;
     this.#fastStartId = null;
     this.#handoffTrack = null;
@@ -871,6 +935,7 @@ export class Player {
     }
     this.#element?.pause();
     this.#loadedId = null;
+    this.#clearGrowing();
     this.#timeBase = 0;
     this.#fastStartId = null;
     this.#handoffTrack = null;
@@ -900,28 +965,39 @@ export class Player {
   #onAcquired(mode: AcquireMode): void {
     const item = this.queue.current;
     if (item !== null && item.id === this.#acquire.requestedId) {
-      this.#start(item, 0, mode === 'fast-start');
+      this.#start(item, 0, mode === 'stored' ? null : mode);
     }
   }
 
   /**
    * Loads a track into the element and starts playing it.
    *
+   * A growing stream (the acquisition's own progressive download or a
+   * fast-start copy) loads through MSE, falling back to a plain element where
+   * that is unsupported; the stored file loads directly.
+   *
    * @param item The track to play.
    * @param positionSecs The position to start from, in seconds; the beginning
    *   when absent.
-   * @param fastStart Whether to load the progressive fast-start stream.
+   * @param growing Whether to load a growing stream, and which kind.
    * @returns Nothing.
    */
-  #start(item: QueueItem, positionSecs = 0, fastStart = false): void {
+  #start(
+    item: QueueItem,
+    positionSecs = 0,
+    growing: 'fast-start' | 'progressive' | null = null
+  ): void {
+    this.#clearGrowing();
     const element = this.#audioElement();
-    const source = fastStart
-      ? { url: fastStartUrl(item.id), format: 'mp3' as const }
-      : streamSource(item, (type) => element.canPlayType(type));
+    const growingUrl = growing === null ? null : growingStreamUrl(item.id);
+    const source =
+      growingUrl === null
+        ? streamSource(item, (type) => element.canPlayType(type))
+        : { url: growingUrl, format: 'mp3' as const };
     this.#streamGeneration += 1;
     this.#handoffTrack = null;
     this.#timeBase = 0;
-    this.#fastStartId = fastStart ? item.id : null;
+    this.#fastStartId = growing === 'fast-start' ? item.id : null;
     this.#format = source.format;
     this.#retried = false;
     this.#scrobbled = false;
@@ -930,7 +1006,21 @@ export class Player {
     this.#acquire.clear();
     this.positionSecs = positionSecs;
     this.durationSecs = item.durationSecs ?? 0;
-    element.src = source.url;
+    if (growingUrl !== null && growing !== null) {
+      this.#growingStream = this.#attachGrowing(element, growingUrl, () => this.#onError());
+      this.growing = {
+        id: item.id,
+        kind: growing,
+        percent: null,
+        stored: false,
+        receivedSecs: 0
+      };
+      if (this.#growingStream === null) {
+        element.src = growingUrl;
+      }
+    } else {
+      element.src = source.url;
+    }
     element.currentTime = positionSecs;
     this.#loadedId = item.id;
     void this.#resume(element);
@@ -1139,6 +1229,7 @@ export class Player {
       this.#detach();
       this.#crossfader.release(from);
       from.pause();
+      this.#clearGrowing();
       this.#element = to;
       this.#timeBase = losslessPosition;
       this.#fastStartId = null;
@@ -1172,6 +1263,20 @@ export class Player {
       EventOf<'acquisition.updated'> | EventOf<'track.availability'> | EventOf<'queue.prefetch'>
   ): void {
     this.prefetch.apply(event);
+    if (this.growing !== null) {
+      if (event.type === 'acquisition.updated' && event.data.targetId === this.growing.id) {
+        if (event.data.percent !== undefined) {
+          this.growing.percent = event.data.percent;
+        }
+        if (event.data.state === 'completed') {
+          this.growing.stored = true;
+        }
+      } else if (event.type === 'track.availability' && event.data.trackId === this.growing.id) {
+        if (event.data.availability === 'local' || event.data.availability === 'cached') {
+          this.growing.stored = true;
+        }
+      }
+    }
     if (event.type !== 'queue.prefetch') {
       this.#acquire.apply(event);
     }
@@ -1190,6 +1295,11 @@ export class Player {
     const element = this.#audioElement();
     const position = this.#position();
     this.positionSecs = position;
+    if (this.growing !== null && this.growing.id === item.id) {
+      this.growing.receivedSecs =
+        this.#growingStream?.bufferedEnd() ??
+        (this.durationSecs * (this.growing.percent ?? 0)) / 100;
+    }
     if (Number.isFinite(element.duration)) {
       this.durationSecs = this.#timeBase + element.duration;
     }
@@ -1224,7 +1334,14 @@ export class Player {
     if (item === null || this.#loadedId === null || this.#loadedId !== item.id) {
       return;
     }
-    if (this.#fastStartId === item.id) {
+    if (this.growing !== null && this.growing.id === item.id) {
+      if (this.growing.stored) {
+        const position = this.#position();
+        this.#clearGrowing();
+        this.#start(item, position);
+        return;
+      }
+      this.#clearGrowing();
       this.#fastStartId = null;
       this.#timeBase = 0;
       this.#streamGeneration += 1;

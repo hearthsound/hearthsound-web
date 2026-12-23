@@ -20,6 +20,7 @@ import { clientName, CLIENT_NAME_KEY } from './client';
 import { PREFETCH_DELAY_MS, QUEUE_DECLARE_DELAY_MS } from './declaration';
 import { fetchView, playDisc } from './fetch';
 import { Player } from './player.svelte';
+import type { AttachGrowing } from './growing';
 import { readStoredPlayback } from './restore';
 import type { PlaybackStorage } from './restore';
 import { parsePlayerSettings, playerSettingsKey } from './settings';
@@ -61,7 +62,11 @@ interface Rig {
  * @param handoff The element the handoff loads, when a test scripts it.
  * @returns The player and the doubles it drives.
  */
-function rig(storage?: PlaybackStorage | null, handoff = new FakeAudio()): Rig {
+function rig(
+  storage?: PlaybackStorage | null,
+  handoff = new FakeAudio(),
+  attachGrowing?: AttachGrowing
+): Rig {
   const audio = new FakeAudio();
   const crossfader = new FakeCrossfader();
   const vendor = new FakeVendor();
@@ -77,7 +82,8 @@ function rig(storage?: PlaybackStorage | null, handoff = new FakeAudio()): Rig {
     client: CLIENT,
     toasts,
     availability: states,
-    storage
+    storage,
+    attachGrowing
   });
   return { player, audio, handoff, crossfader, vendor, streams, toasts, states };
 }
@@ -941,5 +947,185 @@ describe('player', () => {
     expect(toasts.items.map((toast) => toast.message)).toEqual([
       'Could not get this song: your daily quota is used up.'
     ]);
+  });
+});
+
+/** One scripted growing stream, with settable buffered bounds. */
+interface FakeGrowingStream {
+  /** The URL the player asked to grow. */
+  url: string;
+  /** Whether the stream was closed. */
+  closed: boolean;
+  /** The buffered start the fake reports. */
+  start: number;
+  /** The buffered end the fake reports. */
+  end: number;
+}
+
+/**
+ * Builds an attachGrowing fake that records each growing stream.
+ *
+ * @returns The fake and the streams it created.
+ */
+function growingRig(): { attach: AttachGrowing; streams: FakeGrowingStream[] } {
+  const streams: FakeGrowingStream[] = [];
+  const attach: AttachGrowing = (_element, url) => {
+    const stream: FakeGrowingStream = { url, closed: false, start: 0, end: 0 };
+    streams.push(stream);
+    return {
+      bufferedStart: () => stream.start,
+      bufferedEnd: () => stream.end,
+      close: () => {
+        stream.closed = true;
+      }
+    };
+  };
+  return { attach, streams };
+}
+
+describe('growing streams', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Scripts one progressive acquisition for a remote track. */
+  function progressiveVendor(vendor: FakeVendor): void {
+    vendor.acquisitions = [
+      {
+        id: 'ac_1',
+        targetId: 'tr_9',
+        state: 'downloading',
+        priority: 'play',
+        percent: 10,
+        progressive: true
+      }
+    ];
+  }
+
+  it('loads a progressive download through attachGrowing', async () => {
+    const growing = growingRig();
+    const { player, vendor, states } = rig(undefined, new FakeAudio(), growing.attach);
+    states.set('tr_9', 'remote');
+    progressiveVendor(vendor);
+
+    player.play([item('tr_9', { title: 'Catalog Song', durationSecs: 200 })], 0);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(growing.streams).toHaveLength(1);
+    const url = new URL(growing.streams[0].url, 'http://localhost');
+    expect(url.pathname).toBe('/rest/stream');
+    expect(url.searchParams.get('format')).toBe('mp3');
+    expect(url.searchParams.get('maxBitRate')).toBe('320');
+    expect(url.searchParams.get('hearthsound')).toBe('1');
+    expect(url.searchParams.get('hsHandoff')).toBe('client');
+    expect(player.growing).toMatchObject({
+      id: 'tr_9',
+      kind: 'progressive',
+      stored: false
+    });
+  });
+
+  it('falls back to the plain element when attachGrowing returns null', async () => {
+    const { player, audio, vendor, states } = rig(undefined, new FakeAudio(), () => null);
+    states.set('tr_9', 'remote');
+    progressiveVendor(vendor);
+
+    player.play([item('tr_9', { title: 'Catalog Song', durationSecs: 200 })], 0);
+    await vi.advanceTimersByTimeAsync(0);
+
+    const url = new URL(audio.src, 'http://localhost');
+    expect(url.searchParams.get('format')).toBe('mp3');
+    expect(url.searchParams.get('hsHandoff')).toBe('client');
+    expect(player.growing).toMatchObject({ id: 'tr_9', kind: 'progressive' });
+  });
+
+  it('clamps a seek beyond the received range while the file is still growing', async () => {
+    const growing = growingRig();
+    const { player, audio, vendor, states } = rig(undefined, new FakeAudio(), growing.attach);
+    states.set('tr_9', 'remote');
+    progressiveVendor(vendor);
+
+    player.play([item('tr_9', { title: 'Catalog Song', durationSecs: 200 })], 0);
+    await vi.advanceTimersByTimeAsync(0);
+    const stream = growing.streams[0];
+    stream.start = 0;
+    stream.end = 30;
+    audio.currentTime = 5;
+
+    player.seek(60);
+
+    expect(audio.currentTime).toBe(30);
+    expect(player.positionSecs).toBe(30);
+  });
+
+  it('seeks into the stored stream once the stored file is ready', async () => {
+    const growing = growingRig();
+    const { player, audio, vendor, streams, states } = rig(
+      undefined,
+      new FakeAudio(),
+      growing.attach
+    );
+    states.set('tr_9', 'remote');
+    progressiveVendor(vendor);
+    player.play([item('tr_9', { title: 'Catalog Song', durationSecs: 200 })], 0);
+    await vi.advanceTimersByTimeAsync(0);
+
+    streams.emit(availabilityEvent('tr_9', 'local'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(player.growing?.stored).toBe(true);
+
+    player.seek(120);
+
+    expect(player.growing).toBeNull();
+    expect(growing.streams[0].closed).toBe(true);
+    expect(audio.currentTime).toBe(120);
+    const url = new URL(audio.src, 'http://localhost');
+    expect(url.searchParams.get('format')).toBe('mp3');
+    expect(url.searchParams.get('hsHandoff')).toBeNull();
+  });
+
+  it('treats an early ended on a growing stream as a failure', async () => {
+    const growing = growingRig();
+    const { player, audio, vendor, states } = rig(undefined, new FakeAudio(), growing.attach);
+    states.set('tr_9', 'remote');
+    progressiveVendor(vendor);
+    player.play([item('tr_9', { title: 'Catalog Song', durationSecs: 200 })], 0);
+    await vi.advanceTimersByTimeAsync(0);
+
+    audio.currentTime = 150;
+    audio.emit('ended');
+
+    expect(player.growing).toBeNull();
+    expect(player.streamFailure).toBe(false);
+    const url = new URL(audio.src, 'http://localhost');
+    expect(url.searchParams.get('format')).toBe('mp3');
+    expect(url.searchParams.get('hsHandoff')).toBeNull();
+    expect(audio.playCount).toBe(2);
+  });
+
+  it('reports the download percentage on the growing view', async () => {
+    const growing = growingRig();
+    const { player, vendor, streams, states } = rig(undefined, new FakeAudio(), growing.attach);
+    states.set('tr_9', 'remote');
+    progressiveVendor(vendor);
+    player.play([item('tr_9', { title: 'Catalog Song', durationSecs: 200 })], 0);
+    await vi.advanceTimersByTimeAsync(0);
+
+    streams.emit(
+      acquisitionEvent({
+        acquisitionId: 'ac_1',
+        targetId: 'tr_9',
+        state: 'downloading',
+        priority: 'play',
+        percent: 42
+      })
+    );
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(player.growing?.percent).toBe(42);
   });
 });

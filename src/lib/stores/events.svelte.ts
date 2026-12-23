@@ -47,6 +47,8 @@ export interface AcquisitionUpdatedPayload {
   awaitingSource?: boolean;
   /** Whether a fast-start file is playable now. */
   fastStart?: boolean;
+  /** Whether the acquisition's own download is playable while it grows. */
+  progressive?: boolean;
   /** Why it waits, when the server named the cause. */
   parkReason?: ParkReason;
 }
