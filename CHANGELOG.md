@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.1] - 2026-12-23
+
+Songs on screen start in about a second, and the client says why when a song or a search falls short.
+
+### Added
+
+- The client tells the server which songs that are not stored yet are on screen (the first few of a search, an album or artist page, or the queue, and any row the pointer or keyboard reaches), so pressing play on one of them starts in about a second.
+- A song that cannot be fetched says where the server searched and how close the nearest result came.
+- Search says when a music source did not answer in time, with a Retry button, instead of presenting an empty or partial result as final.
+- Admin > Settings names the setting that finds songs on screen before they are played.
+
 ## [0.5.0] - 2026-12-22
 
 Fast-start playback: a song that is still downloading starts playing straight away, then crossfades to the lossless file when it is ready.
