@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.2] - 2026-12-23
+
+Only the song you point at is prepared for a quick start, so the server's hourly searches last; preparing whole lists is now a choice on the account page.
+
+### Added
+
+- Account > Playback has a "Prepare every song in a list" switch: on, the first songs of every list you open and the upcoming songs of the queue are prepared too; off, the default, only the song you point at or focus is.
+- Admin > Settings names the new list preparation and search time limit settings.
+
+### Changed
+
+- Pointing at a song that a list already prepared asks the server to prepare it first.
+
 ## [0.5.1] - 2026-12-23
 
 Songs on screen start in about a second, and the client says why when a song or a search falls short.
