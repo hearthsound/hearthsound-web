@@ -117,8 +117,9 @@
     )
   );
 
-  // A remote row coming into view is named to the server, which finds its
-  // quick-start source before anyone presses play.
+  // A remote row coming into view is offered to the prewarmer, which names it
+  // to the server only for a listener who prepares whole lists; the row the
+  // pointer or the focus reaches is always named (`warm`).
   $effect(() => {
     if (remote) {
       prewarmer.row(song.id);

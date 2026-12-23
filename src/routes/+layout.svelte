@@ -62,6 +62,8 @@
   import { setShellNavigation } from '#lib/shell-navigation';
   import { nowPlaying } from '#lib/player/now-playing.svelte';
   import { player } from '#lib/player/player.svelte';
+  import { prewarmer } from '#lib/player/prewarm';
+  import { readPrewarmLists } from '#lib/account/playback';
   import { appearance } from '#lib/stores/appearance.svelte';
   import { connection } from '#lib/stores/connection.svelte';
   import { entities } from '#lib/stores/entities';
@@ -177,6 +179,8 @@
   // What one account's cards taught the session is not another account's: the
   // seeds and the membership marks go whenever the signed-in user changes,
   // including an account switch that never passed through a signed-out moment.
+  // Whether every song of a list is prepared is the account's own setting, so
+  // it is read again for each account and is off until the answer arrives.
   $effect(() => {
     const id = session.user?.id ?? null;
     if (id !== knownUser) {
@@ -184,6 +188,14 @@
       untrack(() => {
         entities.clear();
         membership.reset();
+        prewarmer.setLists(false);
+        if (id !== null) {
+          void readPrewarmLists().then((result) => {
+            if (result.ok && session.user?.id === id) {
+              prewarmer.setLists(result.value);
+            }
+          });
+        }
       });
     }
   });

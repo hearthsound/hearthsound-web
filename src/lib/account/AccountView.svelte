@@ -36,6 +36,7 @@
 
   import CredentialDialog from './CredentialDialog.svelte';
   import PasswordForm from './PasswordForm.svelte';
+  import PrewarmLists from './PrewarmLists.svelte';
   import SaveLocation from './SaveLocation.svelte';
   import SecretDialog from './SecretDialog.svelte';
 
@@ -292,6 +293,8 @@
     </section>
 
     <SaveLocation />
+
+    <PrewarmLists />
   {/if}
 </div>
 

@@ -3,7 +3,7 @@
  */
 import type { AudioLike } from '#lib/player/audio';
 import type { Crossfader } from '#lib/player/crossfade';
-import type { PlaybackReport, VendorApi } from '#lib/subsonic/vendor';
+import type { PlaybackReport, PrewarmScope, VendorApi } from '#lib/subsonic/vendor';
 import type { AcquisitionEntry, AvailabilityEntry, PlayQueue, Priority } from '#lib/subsonic/types';
 
 /** An audio element a test drives by hand. */
@@ -306,17 +306,18 @@ export class FakeVendor implements VendorApi {
     this.reports.push(report);
   }
 
-  /** The ids of every prewarm request, one list per request. */
-  prewarms: string[][] = [];
+  /** Every prewarm request: the ids it named and why. */
+  prewarms: { ids: string[]; scope: PrewarmScope }[] = [];
 
   /**
    * Records one prewarm request.
    *
    * @param ids The ids the request named.
+   * @param scope Why the request named them.
    * @returns Nothing.
    */
-  async prewarm(ids: readonly string[]): Promise<void> {
-    this.prewarms.push([...ids]);
+  async prewarm(ids: readonly string[], scope: PrewarmScope): Promise<void> {
+    this.prewarms.push({ ids: [...ids], scope });
   }
 }
 

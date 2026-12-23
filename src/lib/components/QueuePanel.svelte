@@ -51,8 +51,9 @@
     );
   }
 
-  // The upcoming remote rows are named to the server, which finds their
-  // quick-start sources before anyone presses one.
+  // For a listener who prepares whole lists, the upcoming remote rows are
+  // named to the server, which finds their quick-start sources before anyone
+  // presses one; the prewarmer ignores them otherwise.
   $effect(() => {
     prewarmer.view(
       player.queue.items

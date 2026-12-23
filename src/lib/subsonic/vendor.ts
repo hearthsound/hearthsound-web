@@ -88,16 +88,22 @@ export interface VendorApi {
   reportPlayback(report: PlaybackReport): Promise<void>;
   /**
    * Asks the server to resolve the quick-start source of tracks a listener
-   * sees, so pressing play on one of them starts at once.
+   * is about to play, so pressing play on one of them starts at once.
    *
    * Nothing is downloaded: the server only searches, in the background, and
-   * considers the first five ids.
+   * considers the first five ids. A `focus` request (the pointer or the focus
+   * reached the rows) runs before any `list` one; a `list` request is honored
+   * only for a listener who turned list prewarming on.
    *
    * @param ids The tracks' client ids.
+   * @param scope Why the tracks are named.
    * @returns Nothing, once the server queued the searches.
    */
-  prewarm(ids: readonly string[]): Promise<void>;
+  prewarm(ids: readonly string[], scope: PrewarmScope): Promise<void>;
 }
+
+/** Why a client names tracks to prewarm: pointed at, or shown in a list. */
+export type PrewarmScope = 'focus' | 'list';
 
 /** One OpenSubsonic playback report. */
 export interface PlaybackReport {
@@ -153,7 +159,7 @@ export const vendor: VendorApi = {
       ignoreScrobble: report.ignoreScrobble
     });
   },
-  async prewarm(ids) {
-    await subsonic.post('hsPrewarm', { id: [...ids] });
+  async prewarm(ids, scope) {
+    await subsonic.post('hsPrewarm', { id: [...ids], scope });
   }
 };
