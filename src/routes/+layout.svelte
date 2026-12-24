@@ -506,8 +506,8 @@
     padding: 0 var(--hs-space-6);
   }
 
-  /* Home owns its own insets: the approved shelf header and rows sit 32 px from
-     the view edge and the page title 24 px, so the page hands the column over
+  /* Home owns its own insets: the approved shelf header and rows sit 24 px from
+     the view edge, on the page title's line, so the page hands the column over
      unpadded and Home puts the header on its margin. */
   .hs-page--home {
     padding: 0;

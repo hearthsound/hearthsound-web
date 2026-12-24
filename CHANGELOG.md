@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] - 2026-12-23
+
+The web client follows a song's quality upgrade wherever the song is shown, and names the file quality in Now Playing.
+
+### Added
+
+- Now Playing shows the playing file's quality, for example `FLAC` or `MP3 320`, and updates it when a song is upgraded.
+- Admin > Settings names the upgrade schedule, nightly limit and cached-song options.
+
+### Changed
+
+- A song that is upgraded while playing moves to the new file without a reload, and a paused or queued song plays the new file on the next play; library and queue rows update in place with no duplicate entries.
+- Home shelf titles and cards line up with the Home title on desktop and phones.
+
+### Fixed
+
+- An acquisition that ends while the Admin > Acquisitions page is loading no longer disappears from the list.
+
 ## [0.6.0] - 2026-12-23
 
 ### Added

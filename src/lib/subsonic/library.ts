@@ -44,6 +44,7 @@ import type {
   SongsByGenreResponse,
   SimilarArtistAlbums,
   SimilarArtistAlbumsResponse,
+  SongResponse,
   Starred2,
   Starred2Response,
   TopSongsResponse
@@ -297,6 +298,24 @@ export async function listSimilarArtistAlbums(size: number): Promise<SimilarArti
     size
   });
   return answer.similarArtistAlbums ?? {};
+}
+
+/**
+ * Reads one song.
+ *
+ * @param id The song's client id.
+ * @returns The song, or `null` when no such song is in scope.
+ */
+export async function loadSong(id: string): Promise<Child | null> {
+  try {
+    const answer = await subsonic.get<SongResponse>('getSong', { id });
+    return answer.song ?? null;
+  } catch (error) {
+    if (isNotFound(error)) {
+      return null;
+    }
+    throw error;
+  }
 }
 
 /**
@@ -655,6 +674,13 @@ export interface BrowseApi {
    */
   similarArtistAlbums(size: number): Promise<SimilarArtistAlbums>;
   /**
+   * Reads one song.
+   *
+   * @param id The song's client id.
+   * @returns The song, or `null` when it is not in scope.
+   */
+  song(id: string): Promise<Child | null>;
+  /**
    * Reads one album with its tracks.
    *
    * @param id The album's client id.
@@ -795,6 +821,7 @@ export const libraryApi: LibraryApi = {
   playlists: listPlaylists,
   recommendedAlbums: listRecommendedAlbums,
   similarArtistAlbums: listSimilarArtistAlbums,
+  song: loadSong,
   album: loadAlbum,
   artist: loadArtist,
   artistInfo: loadArtistInfo,

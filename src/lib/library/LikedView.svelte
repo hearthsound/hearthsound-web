@@ -189,8 +189,8 @@
   }
 
   /* The Liked shelves sit at the page margin rather than the Home shelf's
-     own 32 px inset, because the shell already pads the content column. The
-     package's shelf keeps 32 px of scrollport padding for the Home header it
+     own 24 px inset, because the shell already pads the content column. The
+     package's shelf keeps 24 px of scrollport padding for the Home header it
      normally sits under; here the scrollport keeps exactly the 8 px the cards
      draw their hover tile in, pulled back out of the column, so the first
      card's art starts on the content line under the section title. */

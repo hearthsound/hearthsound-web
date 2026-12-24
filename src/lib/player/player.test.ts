@@ -906,6 +906,70 @@ describe('player', () => {
     expect(player.positionSecs).toBe(20);
   });
 
+  it('crossfades a playing stored track to its replacement', async () => {
+    const { player, audio, handoff, crossfader, states, streams } = rig();
+    states.set('tr_1', 'local');
+    player.play([item('tr_1', { title: 'Stored Song', contentType: 'audio/mpeg' })], 0);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(player.playing).toBe(true);
+
+    audio.currentTime = 30;
+    audio.emit('timeupdate');
+    streams.emit(upgradedEvent('tr_1', 'lossless', 1500, 'audio/flac'));
+    await vi.advanceTimersByTimeAsync(0);
+
+    const replacement = new URL(handoff.src, 'http://localhost');
+    expect(replacement.searchParams.get('id')).toBe('tr_1');
+    expect(replacement.searchParams.get('timeOffset')).toBe('31.500');
+    expect(crossfader.calls).toEqual([
+      { from: audio, to: handoff, durationSecs: expect.any(Number) }
+    ]);
+    expect(player.queue.current?.contentType).toBe('audio/flac');
+    expect(player.playing).toBe(true);
+  });
+
+  it('reloads a paused stored track with the replacement content type', async () => {
+    const { player, audio, handoff, states, streams } = rig();
+    states.set('tr_1', 'local');
+    player.play([item('tr_1', { contentType: 'audio/mpeg' })], 0);
+    await vi.advanceTimersByTimeAsync(0);
+    audio.currentTime = 30;
+    player.toggle();
+    expect(player.playing).toBe(false);
+    const before = audio.src;
+
+    streams.emit(upgradedEvent('tr_1', 'lossless', 1500, 'audio/flac'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(player.playing).toBe(false);
+    expect(audio.src).toBe(before);
+    expect(handoff.playCount).toBe(0);
+
+    player.toggle();
+    await vi.advanceTimersByTimeAsync(0);
+    const url = new URL(audio.src, 'http://localhost');
+    expect(url.searchParams.get('id')).toBe('tr_1');
+    expect(url.searchParams.get('format')).toBe('raw');
+    expect(audio.currentTime).toBe(31.5);
+    expect(player.playing).toBe(true);
+  });
+
+  it('updates the content type of a queued upgrade without touching playback', async () => {
+    const { player, audio, handoff, states, streams } = rig();
+    states.set('tr_1', 'local');
+    player.play(
+      [item('tr_1', { contentType: 'audio/mpeg' }), item('tr_2', { contentType: 'audio/mpeg' })],
+      0
+    );
+    await vi.advanceTimersByTimeAsync(0);
+
+    streams.emit(upgradedEvent('tr_2', 'lossless', 0, 'audio/flac'));
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(player.queue.items[1].contentType).toBe('audio/flac');
+    expect(handoff.playCount).toBe(0);
+    expect(audio.paused).toBe(false);
+  });
+
   it('falls back to the ordinary stream when a fast-start stream fails', async () => {
     const { player, audio, vendor, states } = rig();
     states.set('tr_9', 'remote');

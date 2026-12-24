@@ -61,9 +61,11 @@ export interface TrackUpgradedPayload {
   quality: string;
   /**
    * How many milliseconds the replacement file's audio is offset from the
-   * previous file: `lossless_position = fast_position + alignOffsetMs`.
+   * previous file: `replacement_position = previous_position + alignOffsetMs`.
    */
   alignOffsetMs?: number;
+  /** The MIME type of the replacement file, as `/rest/stream` serves it raw. */
+  contentType?: string;
 }
 
 /** The payload of a `track.availability` event. */

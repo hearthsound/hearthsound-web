@@ -9,6 +9,9 @@ describe('setting names', () => {
   it('names the keys the copy specification lists', () => {
     expect(settingName('storage.cache.max_bytes')).toBe('Cache size limit');
     expect(settingName('prefetch.lookahead')).toBe('Songs to prefetch');
+    expect(settingName('upgrades.schedule')).toBe('Upgrade schedule (cron)');
+    expect(settingName('upgrades.max_per_run')).toBe('Songs to upgrade per night');
+    expect(settingName('upgrades.include_cached')).toBe('Also upgrade cached songs');
     expect(settingName('auth.login_rate_limit_per_minute')).toBe(
       'Failed sign-ins allowed per minute'
     );

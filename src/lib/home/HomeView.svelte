@@ -461,7 +461,7 @@
     min-height: 60vh;
   }
 
-  /* The package's shelves and their headers carry the approved 32 px Home
+  /* The package's shelves and their headers carry the approved 24 px Home
      inset already; nothing may overhang the column, which used to make the
      content wider than the page and give the window a second scrollbar. */
   .home {

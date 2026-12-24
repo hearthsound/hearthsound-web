@@ -112,7 +112,8 @@
    *
    * The creation frame names an id the page has never read, and the list is the
    * only route that carries a row's title, so an unknown id is answered by
-   * reading the active list again.
+   * reading both lists again. A row whose terminal update arrives while the
+   * lists are being read is unknown then, and only a fresh recent page has it.
    *
    * @param update The acquisition the server reported.
    * @param at When the server published the update, in unix milliseconds.
@@ -129,7 +130,7 @@
   }
 
   /**
-   * Reads the active list again after an update named a row it did not hold.
+   * Reads both lists again after an update named a row they did not hold.
    *
    * A burst of new ids costs one list read per completion, never one per event:
    * an update that arrives while the read runs asks for one more read once it
@@ -141,7 +142,7 @@
       return;
     }
     absorbing = true;
-    await loadActive();
+    await refresh();
     absorbing = false;
     if (pendingAbsorb) {
       pendingAbsorb = false;

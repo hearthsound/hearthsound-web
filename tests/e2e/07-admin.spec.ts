@@ -279,14 +279,25 @@ test.describe('the admin views', () => {
   });
 
   test('a failed acquisition is retried and cancelled', async ({ page, context }) => {
-    // The queue spec's look-ahead left a failed acquisition for the second track
-    // of the catalog album. A stalled download keeps the new attempt alive so it
-    // can be cancelled and retried from the ledger.
+    // The queue spec's look-ahead left an acquisition for the second track of
+    // the catalog album, which fails when its search times out after 60 s. Wait
+    // for that failure before opening the page, so the row is already under
+    // Recent when the list loads. A stalled download keeps the new attempt alive
+    // so it can be cancelled and retried from the ledger.
+    await expect
+      .poll(
+        async () =>
+          (await ledger(context, 'recent')).some(
+            (row) => row.trackTitle === 'Fixture Song 2' && row.state === 'failed'
+          ),
+        { timeout: 75_000 }
+      )
+      .toBe(true);
     const failed = (await ledger(context, 'all')).find(
-      (row) => row.trackTitle === 'Fixture Song 2'
+      (row) => row.trackTitle === 'Fixture Song 2' && row.state === 'failed'
     );
     if (failed === undefined) {
-      throw new Error('the ledger holds no Fixture Song 2');
+      throw new Error('the ledger holds no failed Fixture Song 2');
     }
     await patchProvider(context, ACQUISITION_SLUG, {
       serverConfig: {
@@ -394,6 +405,12 @@ test.describe('the admin views', () => {
       await expect(setting.getByText('Set in the configuration file')).toBeVisible();
       await expect(setting.locator('input')).toHaveCount(0);
     }
+
+    const upgrades = page.locator('[data-setting="upgrades.schedule"]');
+    await expect(upgrades).toContainText('Upgrade schedule (cron)');
+    await expect(
+      page.locator('section', { has: upgrades }).getByRole('heading', { name: 'Upgrades' })
+    ).toBeVisible();
 
     const lookahead = page.locator('[data-setting="prefetch.lookahead"]');
     await expect(lookahead).toContainText('Songs to prefetch');

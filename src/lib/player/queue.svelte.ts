@@ -179,6 +179,41 @@ export class QueueStore {
   }
 
   /**
+   * Replaces fields of every queue item with a track's id.
+   *
+   * @param id The track's client id.
+   * @param patch The fields to replace.
+   * @returns Whether any item changed.
+   */
+  updateTrack(id: string, patch: { contentType: string }): boolean {
+    let changed = false;
+    const items = [...this.items];
+    for (let index = 0; index < items.length; index += 1) {
+      if (items[index].id === id) {
+        items[index] = { ...items[index], ...patch };
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.items = items;
+    }
+    if (this.#original !== null) {
+      const original = [...this.#original];
+      let originalChanged = false;
+      for (let index = 0; index < original.length; index += 1) {
+        if (original[index].id === id) {
+          original[index] = { ...original[index], ...patch };
+          originalChanged = true;
+        }
+      }
+      if (originalChanged) {
+        this.#original = original;
+      }
+    }
+    return changed;
+  }
+
+  /**
    * Puts a track next in line.
    *
    * A queue nothing plays yet starts with the track.

@@ -142,6 +142,10 @@ export interface Child {
   duration?: number;
   /** The average bitrate in kilobits per second. */
   bitRate?: number;
+  /** The sample bit depth, 0 when the format has none. */
+  bitDepth?: number;
+  /** The sample rate in hertz. */
+  samplingRate?: number;
   /** The logical path the client shows. */
   path?: string;
   /** How often the caller played the track. */

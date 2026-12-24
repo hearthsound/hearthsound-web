@@ -6,6 +6,7 @@
  * of in every view that starts playback.
  */
 import type { Song } from '#lib/library/song';
+import { replacements } from '#lib/stores/replacements.svelte';
 import type { QueueItem } from './queue.svelte';
 
 /**
@@ -26,7 +27,7 @@ export function queueItemOf(track: Song): QueueItem {
     albumId: track.albumId ?? null,
     artistId: track.artistId ?? null,
     coverArt: track.coverArt ?? null,
-    contentType: track.contentType ?? null,
+    contentType: replacements.contentType(track.id) ?? track.contentType ?? null,
     durationSecs: track.duration ?? null,
     liked: track.liked ?? track.starred !== undefined,
     disliked: track.disliked ?? track.hearthsound?.disliked === true,

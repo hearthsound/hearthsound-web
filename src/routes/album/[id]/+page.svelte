@@ -471,7 +471,7 @@
   }
 
   .more-by {
-    padding: 0 var(--hs-space-3) var(--hs-space-7);
+    padding: 0 var(--hs-space-5) var(--hs-space-7);
   }
 
   /* The o03 status page fills the content area below the header. */
@@ -492,9 +492,12 @@
       padding: 0 0 var(--hs-space-6);
     }
 
-    .album-empty,
-    .more-by {
+    .album-empty {
       padding: 0 var(--hs-space-1) 18px;
+    }
+
+    .more-by {
+      padding: 0 0 18px;
     }
   }
 </style>

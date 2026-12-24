@@ -257,6 +257,29 @@ describe('play queue', () => {
     random.mockRestore();
   });
 
+  it('replaces the content type of every entry with the track id', () => {
+    const queue = new QueueStore();
+    queue.play([item('a'), item('b'), item('a')], 0);
+    expect(queue.updateTrack('a', { contentType: 'audio/flac' })).toBe(true);
+    expect(queue.items.map((entry) => entry.contentType)).toEqual([
+      'audio/flac',
+      undefined,
+      'audio/flac'
+    ]);
+    expect(queue.updateTrack('missing', { contentType: 'audio/flac' })).toBe(false);
+  });
+
+  it('replaces the content type in the shuffled order too', () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    const queue = queueOf('a', 'b', 'c');
+    queue.setShuffle(true);
+    queue.updateTrack('b', { contentType: 'audio/flac' });
+    expect(queue.items.find((entry) => entry.id === 'b')?.contentType).toBe('audio/flac');
+    queue.setShuffle(false);
+    expect(queue.items.find((entry) => entry.id === 'b')?.contentType).toBe('audio/flac');
+    random.mockRestore();
+  });
+
   it('removes one of two entries with the same id and keeps the other', () => {
     const queue = new QueueStore();
     const first = item('tr_1');

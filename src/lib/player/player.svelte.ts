@@ -1164,53 +1164,76 @@ export class Player {
   /**
    * Reacts to a track's replacement file arriving.
    *
-   * When the current track is playing from its fast-start file, the lossless
-   * stream starts on a second element at the aligned position and the two are
-   * crossfaded. Any other upgrade leaves the player alone.
+   * Every queue entry with the track's id gets the replacement's content type.
+   * When the current track is loaded, the replacement stream starts on a second
+   * element at the aligned position and the two are crossfaded: from a
+   * fast-start file or from a stored file that is playing. A paused stored
+   * track is reloaded at the aligned position on the next play. Any other
+   * upgrade leaves the player alone.
    *
    * @param event The upgrade event.
    * @returns Nothing.
    */
   #onUpgraded(event: EventOf<'track.upgraded'>): void {
+    const id = event.data.trackId;
+    const contentType = event.data.contentType;
+    if (contentType !== undefined && this.queue.updateTrack(id, { contentType })) {
+      this.#persistPlayback();
+    }
     const item = this.queue.current;
     if (
       item === null ||
-      item.id !== event.data.trackId ||
-      this.#fastStartId !== item.id ||
+      item.id !== id ||
       this.#loadedId !== item.id ||
       this.#handoffTrack === item.id
     ) {
       return;
     }
-    void this.#handoff(item, event.data.alignOffsetMs ?? 0);
+    const offset = event.data.alignOffsetMs ?? 0;
+    if (this.#fastStartId === item.id) {
+      void this.#handoff(item, offset, true);
+      return;
+    }
+    if (!this.#audioElement().paused) {
+      void this.#handoff(item, offset, false);
+      return;
+    }
+    this.#resumed = {
+      itemId: item.id,
+      positionSecs: Math.max(0, this.#position() + offset / 1000)
+    };
+    this.#loadedId = null;
+    this.#streamGeneration += 1;
   }
 
   /**
-   * Crossfades from the progressive fast-start stream to the lossless file.
+   * Crossfades from the current stream to a replacement file.
    *
-   * The incoming element starts at `lossless_position = fast_position +
+   * The incoming element starts at `replacement_position = previous_position +
    * align_offset_ms`, the alignment the server reported. A failed or stale
-   * handoff leaves the progressive stream playing to its end.
+   * handoff leaves the previous stream playing to its end.
    *
    * @param item The track being handed off.
    * @param alignOffsetMs The server's alignment offset in milliseconds.
+   * @param fromFastStart Whether the outgoing stream is the track's
+   *   fast-start copy.
    * @returns Nothing.
    */
-  async #handoff(item: QueueItem, alignOffsetMs: number): Promise<void> {
+  async #handoff(item: QueueItem, alignOffsetMs: number, fromFastStart: boolean): Promise<void> {
     const generation = this.#streamGeneration;
     this.#handoffTrack = item.id;
     const from = this.#audioElement();
-    const losslessPosition = Math.max(0, this.#position() + alignOffsetMs / 1000);
+    const replacementPosition = Math.max(0, this.#position() + alignOffsetMs / 1000);
     const to = this.#createAudio();
     to.volume = this.volume;
     to.muted = this.muted;
-    to.src = handoffUrl(item.id, losslessPosition);
+    to.src = handoffUrl(item.id, replacementPosition);
     try {
       await to.play();
       if (
         generation !== this.#streamGeneration ||
         this.queue.current?.id !== item.id ||
-        this.#fastStartId !== item.id
+        (fromFastStart && this.#fastStartId !== item.id)
       ) {
         to.pause();
         this.#crossfader.release(to);
@@ -1220,7 +1243,7 @@ export class Player {
       if (
         generation !== this.#streamGeneration ||
         this.queue.current?.id !== item.id ||
-        this.#fastStartId !== item.id
+        (fromFastStart && this.#fastStartId !== item.id)
       ) {
         to.pause();
         this.#crossfader.release(to);
@@ -1231,7 +1254,7 @@ export class Player {
       from.pause();
       this.#clearGrowing();
       this.#element = to;
-      this.#timeBase = losslessPosition;
+      this.#timeBase = replacementPosition;
       this.#fastStartId = null;
       this.#loadedId = item.id;
       this.#retried = false;
@@ -1242,7 +1265,7 @@ export class Player {
       this.positionSecs = this.#position();
       this.#persistPlayback();
     } catch {
-      // The progressive stream stays playable if the handoff cannot start.
+      // The previous stream stays playable if the handoff cannot start.
       to.pause();
       this.#crossfader.release(to);
     } finally {

@@ -35,7 +35,9 @@
   import type { Lyrics } from '#lib/player/lyrics.svelte';
   import { nowPlaying } from '#lib/player/now-playing.svelte';
   import { player } from '#lib/player/player.svelte';
+  import { qualityLabel } from '#lib/player/quality';
   import { hasAcquisitionSource } from '#lib/player/source';
+  import { events } from '#lib/stores/events.svelte';
   import { session } from '#lib/stores/session.svelte';
   import { toasts } from '#lib/stores/toasts.svelte';
   import { libraryApi } from '#lib/subsonic/library';
@@ -105,6 +107,11 @@
     disliked: current?.disliked === true,
     rating: current?.rating ?? 0
   });
+  /** The quality label of the current track's stored file, when known. */
+  let quality = $state<string | null>(null);
+  /** Bumped when an event says the current track's file changed. */
+  let qualityVersion = $state(0);
+  let qualityGeneration = 0;
   const duration = $derived(player.durationSecs > 0 ? player.durationSecs : 0);
   const position = $derived(
     duration > 0 ? Math.min(player.positionSecs, duration) : player.positionSecs
@@ -119,9 +126,48 @@
     }
   });
 
+  // The quality label comes from `getSong` and is fetched again whenever the
+  // current track or its stored file changes.
+  $effect(() => {
+    const id = current?.id;
+    void qualityVersion;
+    const generation = (qualityGeneration += 1);
+    if (id === undefined) {
+      quality = null;
+      return;
+    }
+    void libraryApi
+      .song(id)
+      .then((song) => {
+        if (generation === qualityGeneration) {
+          quality = song === null ? null : qualityLabel(song);
+        }
+      })
+      .catch(() => {
+        if (generation === qualityGeneration) {
+          quality = null;
+        }
+      });
+  });
+
   onMount(() => {
     root?.querySelector<HTMLButtonElement>('.hs-now-playing__close')?.focus();
+    const offUpgraded = events.on('track.upgraded', (event) => {
+      if (event.data.trackId === current?.id) {
+        qualityVersion += 1;
+      }
+    });
+    const offAvailability = events.on('track.availability', (event) => {
+      if (
+        event.data.trackId === current?.id &&
+        (event.data.availability === 'local' || event.data.availability === 'cached')
+      ) {
+        qualityVersion += 1;
+      }
+    });
     return () => {
+      offUpgraded();
+      offAvailability();
       const opener = nowPlaying.opener;
       if (opener !== null && opener.isConnected) {
         opener.focus();
@@ -264,6 +310,9 @@
         {#if current.artist !== null && current.artist !== undefined && current.artist !== ''}
           <p class="hs-now-playing__artist">{current.artist}</p>
         {/if}
+        {#if quality !== null}
+          <p class="now-playing__quality">{quality}</p>
+        {/if}
       </div>
 
       <div class="hs-now-playing__actions">
@@ -386,5 +435,12 @@
 
   .now-playing__status {
     flex: none;
+  }
+
+  .now-playing__quality {
+    margin: 0;
+    font-size: 13px;
+    color: var(--hs-fg-muted);
+    font-variant-numeric: tabular-nums;
   }
 </style>

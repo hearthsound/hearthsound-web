@@ -91,14 +91,20 @@ export function acquisitionEvent(data: EventOf<'acquisition.updated'>['data']): 
 export function upgradedEvent(
   trackId: string,
   quality = 'lossless',
-  alignOffsetMs?: number
+  alignOffsetMs?: number,
+  contentType?: string
 ): EventOf<'track.upgraded'> {
   sequence += 1;
   return {
     id: sequence,
     type: 'track.upgraded',
     at: 0,
-    data: { trackId, quality, ...(alignOffsetMs === undefined ? {} : { alignOffsetMs }) }
+    data: {
+      trackId,
+      quality,
+      ...(alignOffsetMs === undefined ? {} : { alignOffsetMs }),
+      ...(contentType === undefined ? {} : { contentType })
+    }
   };
 }
 
