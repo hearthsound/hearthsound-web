@@ -75,6 +75,49 @@ function currentLine(): string | null {
   );
 }
 
+/**
+ * Returns the synced lyrics column, if one is rendered.
+ *
+ * @returns The column element, or `null`.
+ */
+function column(): HTMLDivElement | null {
+  return document.querySelector<HTMLDivElement>('.hs-lyrics:not(.hs-lyrics--unsynced)');
+}
+
+/**
+ * Returns the column's inline offset.
+ *
+ * @returns The `--hs-lyrics-offset` value written on the column.
+ */
+function lyricOffset(): string {
+  return column()?.style.getPropertyValue('--hs-lyrics-offset') ?? '';
+}
+
+/**
+ * Gives the panel, lines, source note and column the sizes jsdom cannot lay
+ * out: a 400 px panel, 40 px lines every 100 px and a 20 px note at 260 px.
+ *
+ * @returns The panel element.
+ */
+function layOut(): HTMLDivElement {
+  const panel = document.querySelector<HTMLDivElement>('.hs-now-playing__panel');
+  const col = column();
+  const note = document.querySelector<HTMLElement>('.hs-lyrics-note--source');
+  if (panel === null || col === null || note === null) {
+    throw new Error('the panel did not render its synced lyrics');
+  }
+  Object.defineProperty(panel, 'clientHeight', { configurable: true, value: 400 });
+  Object.defineProperty(col, 'offsetTop', { configurable: true, value: 0 });
+  const lines = document.querySelectorAll<HTMLElement>('.hs-lyrics-line');
+  lines.forEach((element, index) => {
+    Object.defineProperty(element, 'offsetTop', { configurable: true, value: index * 100 });
+    Object.defineProperty(element, 'offsetHeight', { configurable: true, value: 40 });
+  });
+  Object.defineProperty(note, 'offsetTop', { configurable: true, value: 260 });
+  Object.defineProperty(note, 'offsetHeight', { configurable: true, value: 20 });
+  return panel;
+}
+
 describe('synced lyrics', () => {
   it('marks the first line before the first time', () => {
     render(LyricsPanel, { lyrics: SYNCED, positionMs: 0 });
@@ -108,21 +151,77 @@ describe('synced lyrics', () => {
     );
   });
 
-  it('scrolls the playing line to the middle of the panel', () => {
+  it('holds the playing line at the middle of the panel without scrolling', () => {
     render(LyricsPanel, { lyrics: SYNCED, positionMs: 5000 });
-
-    const panel = document.querySelector<HTMLDivElement>('.hs-now-playing__panel');
-    const line = document.querySelector<HTMLElement>('.hs-lyrics-line[aria-current="true"]');
-    if (panel === null || line === null) {
-      throw new Error('the panel did not render its current line');
-    }
-    // jsdom lays nothing out, so the sizes the panel measures are given here.
-    Object.defineProperty(panel, 'clientHeight', { configurable: true, value: 400 });
-    Object.defineProperty(line, 'clientHeight', { configurable: true, value: 40 });
-    Object.defineProperty(line, 'offsetTop', { configurable: true, value: 300 });
+    const panel = layOut();
     resize?.();
 
-    expect(panel.scrollTop).toBe(120);
+    expect(lyricOffset()).toBe('80px');
+    expect(column()?.classList.contains('hs-lyrics--instant')).toBe(true);
+    expect(panel.scrollTop).toBe(0);
+  });
+
+  it('animates a line change to the new line', () => {
+    const { rerender } = render(LyricsPanel, { lyrics: SYNCED, positionMs: 5000 });
+    layOut();
+    resize?.();
+
+    rerender({ lyrics: SYNCED, positionMs: 30_000 });
+
+    expect(lyricOffset()).toBe('-20px');
+    expect(column()?.classList.contains('hs-lyrics--instant')).toBe(false);
+  });
+
+  it('browses ahead on a wheel and keeps the move instant', () => {
+    render(LyricsPanel, { lyrics: SYNCED, positionMs: 5000 });
+    const panel = layOut();
+    resize?.();
+
+    const event = new WheelEvent('wheel', { deltaY: 50, cancelable: true });
+    panel.dispatchEvent(event);
+
+    expect(lyricOffset()).toBe('30px');
+    expect(event.defaultPrevented).toBe(true);
+    expect(column()?.classList.contains('hs-lyrics--instant')).toBe(true);
+  });
+
+  it('clamps browsing at the source note and chains the wheel at the bound', () => {
+    render(LyricsPanel, { lyrics: SYNCED, positionMs: 5000 });
+    const panel = layOut();
+    resize?.();
+
+    panel.dispatchEvent(new WheelEvent('wheel', { deltaY: 1000, cancelable: true }));
+    expect(lyricOffset()).toBe('-70px');
+
+    const chained = new WheelEvent('wheel', { deltaY: 10, cancelable: true });
+    panel.dispatchEvent(chained);
+    expect(chained.defaultPrevented).toBe(false);
+    expect(lyricOffset()).toBe('-70px');
+  });
+
+  it('returns from browsing to the next line', () => {
+    const { rerender } = render(LyricsPanel, { lyrics: SYNCED, positionMs: 5000 });
+    const panel = layOut();
+    resize?.();
+    panel.dispatchEvent(new WheelEvent('wheel', { deltaY: 50, cancelable: true }));
+    expect(lyricOffset()).toBe('30px');
+
+    rerender({ lyrics: SYNCED, positionMs: 30_000 });
+
+    expect(lyricOffset()).toBe('-20px');
+    expect(column()?.classList.contains('hs-lyrics--instant')).toBe(false);
+  });
+
+  it('puts the playing line at the panel top on phones', () => {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      value: (query: string) => ({ matches: true, media: query })
+    });
+    render(LyricsPanel, { lyrics: SYNCED, positionMs: 5000 });
+    layOut();
+    resize?.();
+
+    expect(lyricOffset()).toBe('-100px');
   });
 });
 
@@ -145,5 +244,22 @@ describe('unsynced lyrics', () => {
 
     expect(document.body.textContent).toContain('Not synced to the music');
     expect(document.body.textContent).toContain('Lyrics from Fixture');
+  });
+
+  it('leaves the panel scrolling natively and the wheel unclaimed', () => {
+    render(LyricsPanel, { lyrics: UNSYNCED, positionMs: 6000 });
+    const panel = document.querySelector<HTMLDivElement>('.hs-now-playing__panel');
+    if (panel === null) {
+      throw new Error('the panel did not render');
+    }
+    const event = new WheelEvent('wheel', { deltaY: 50, cancelable: true });
+    panel.dispatchEvent(event);
+
+    expect(
+      document
+        .querySelector<HTMLElement>('.hs-lyrics')
+        ?.style.getPropertyValue('--hs-lyrics-offset')
+    ).toBe('');
+    expect(event.defaultPrevented).toBe(false);
   });
 });

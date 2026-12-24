@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] - 2026-12-24
+
+### Fixed
+
+- Synced lyrics glide to the playing line and fade between lines instead of jumping, without flashing a scrollbar; you can scroll or drag them to look ahead, and they return at the next line.
+
 ## [0.8.0] - 2026-12-23
 
 Now Playing shows synced and unsynced lyrics from the server for the song that is playing, and loading Home shelves keep their titles.

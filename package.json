@@ -1,6 +1,6 @@
 {
   "name": "hearthsound-web",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "private": true,
   "type": "module",
   "description": "First-party web client for Hearthsound",
@@ -33,7 +33,7 @@
     }
   },
   "dependencies": {
-    "@hearthsound/design": "0.2.15",
+    "@hearthsound/design": "0.2.16",
     "@jsonforms/core": "3.8.0",
     "openapi-fetch": "0.17.0",
     "svelte-dnd-action": "0.9.80"
