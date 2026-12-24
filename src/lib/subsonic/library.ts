@@ -12,6 +12,8 @@
  * needs one part of them - the membership writes, for example - can be handed
  * a fake in a test.
  */
+import { lyricsFromList } from '#lib/player/lyrics.svelte';
+import type { Lyrics } from '#lib/player/lyrics.svelte';
 import { entities } from '#lib/stores/entities';
 
 import { isNotFound, subsonic } from './client';
@@ -34,6 +36,7 @@ import type {
   GenresResponse,
   LibraryCounts,
   LibraryCountsResponse,
+  LyricsListResponse,
   Playlist,
   PlaylistResponse,
   PlaylistsResponse,
@@ -310,6 +313,24 @@ export async function loadSong(id: string): Promise<Child | null> {
   try {
     const answer = await subsonic.get<SongResponse>('getSong', { id });
     return answer.song ?? null;
+  } catch (error) {
+    if (isNotFound(error)) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/**
+ * Reads one song's lyrics.
+ *
+ * @param id The song's client id.
+ * @returns The lyrics, or `null` when the song has none or is not in scope.
+ */
+export async function loadLyrics(id: string): Promise<Lyrics | null> {
+  try {
+    const answer = await subsonic.get<LyricsListResponse>('getLyricsBySongId', { id });
+    return lyricsFromList(answer.lyricsList?.structuredLyrics ?? []);
   } catch (error) {
     if (isNotFound(error)) {
       return null;
@@ -681,6 +702,13 @@ export interface BrowseApi {
    */
   song(id: string): Promise<Child | null>;
   /**
+   * Reads one song's lyrics.
+   *
+   * @param id The song's client id.
+   * @returns The lyrics, or `null` when the song has none or is not in scope.
+   */
+  lyrics(id: string): Promise<Lyrics | null>;
+  /**
    * Reads one album with its tracks.
    *
    * @param id The album's client id.
@@ -822,6 +850,7 @@ export const libraryApi: LibraryApi = {
   recommendedAlbums: listRecommendedAlbums,
   similarArtistAlbums: listSimilarArtistAlbums,
   song: loadSong,
+  lyrics: loadLyrics,
   album: loadAlbum,
   artist: loadArtist,
   artistInfo: loadArtistInfo,

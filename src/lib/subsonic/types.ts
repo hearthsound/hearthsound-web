@@ -652,3 +652,46 @@ export interface PlayQueueAnswer {
   /** The saved queue, or absent when the account never saved one. */
   playQueue?: PlayQueue;
 }
+
+/** One line of a structured lyrics document. */
+export interface StructuredLyricsLine {
+  /** When the line starts, in milliseconds, when the document is synced. */
+  start?: number;
+  /** The line's text. */
+  value: string;
+}
+
+/** The `hearthsound` member of a structured lyrics document. */
+export interface StructuredLyricsHearthsound {
+  /** The source's display name: the sidecar file, embedded tags or the plugin. */
+  source: string;
+  /** The kind of source that answered. */
+  sourceKind: 'sidecar' | 'embedded' | 'plugin';
+}
+
+/** One document of a `getLyricsBySongId` answer. */
+export interface StructuredLyrics {
+  /** The artist the server displays for the track. */
+  displayArtist?: string;
+  /** The title the server displays for the track. */
+  displayTitle?: string;
+  /** The document's ISO 639 language code, `und` when unknown. */
+  lang: string;
+  /** The document's time adjustment in milliseconds, when non-zero. */
+  offset?: number;
+  /** Whether the lines carry start times. */
+  synced: boolean;
+  /** The lines in playback order. */
+  line?: StructuredLyricsLine[];
+  /** The vendor source member, sent only when the request opts in. */
+  hearthsound?: StructuredLyricsHearthsound;
+}
+
+/** The answer of `getLyricsBySongId`. */
+export interface LyricsListResponse {
+  /** The documents the winning source offered. */
+  lyricsList?: {
+    /** The documents, best first. */
+    structuredLyrics?: StructuredLyrics[];
+  };
+}

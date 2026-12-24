@@ -51,6 +51,8 @@ const SETTING_NAMES: Readonly<Record<string, string>> = {
   'upgrades.schedule': 'Upgrade schedule (cron)',
   'upgrades.max_per_run': 'Songs to upgrade per night',
   'upgrades.include_cached': 'Also upgrade cached songs',
+  'lyrics.timeout_ms': 'Lyrics lookup time limit',
+  'lyrics.retry_after_hours': 'Hours before asking again for missing lyrics',
   'stream.max_concurrent_transcodes': 'Transcodes at once',
   'stream.pending.mode': 'Playing a song that is still downloading',
   'stream.pending.max_wait_secs': 'Longest wait for a downloading song',

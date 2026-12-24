@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] - 2026-12-23
+
+Now Playing shows synced and unsynced lyrics from the server for the song that is playing, and loading Home shelves keep their titles.
+
+### Added
+
+- The now-playing view shows the song's lyrics when the server has them: synced lyrics follow playback and mark the current line, unsynced lyrics are laid out by verse, the source is named under them, and the Lyrics | Queue switch appears with them.
+- Admin > Settings names the lyrics lookup time limit and the interval before missing lyrics are asked for again.
+
+### Fixed
+
+- A Home shelf that is still loading shows its real title and link above its placeholder cards, so the page says what is loading and does not shift when the cards arrive.
+
 ## [0.7.0] - 2026-12-23
 
 The web client follows a song's quality upgrade wherever the song is shown, and names the file quality in Now Playing.

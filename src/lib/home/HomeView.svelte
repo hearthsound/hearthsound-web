@@ -9,9 +9,10 @@
   with an upload action only for an account that may upload (o06).
 
   Every section is read on its own and drawn as soon as its own answer arrives,
-  with a placeholder shelf for the sections still on their way: a Discovery
-  shelf that waits on a listening service, or refreshes from one, never holds up
-  Recently Played, Recently Added or the Liked shelves. Before the first read
+  with a placeholder shelf for the sections still on their way that keeps the
+  section's real title and link: a Discovery shelf that waits on a listening
+  service, or refreshes from one, never holds up Recently Played, Recently
+  Added or the Liked shelves. Before the first read
   starts the page shows three placeholder shelves (p07). The page-wide o03
   status page with Retry is what a server that answered nothing leaves; a
   section that alone could not be read is left out and read again on the next
@@ -344,25 +345,45 @@
   </Button>
 {/snippet}
 
-{#snippet placeholderShelf()}
-  <section class="hs-home-section" aria-hidden="true">
-    <div class="hs-section-header">
-      <Skeleton width="160px" height="20px" />
-    </div>
-    <div class="hs-shelf">
-      {#each Array.from({ length: PLACEHOLDER_CARDS }, (_, index) => index) as card (card)}
-        <div class="hs-card">
-          <span class="hs-card__cover">
-            <Skeleton width="100%" height="100%" radius="art" />
-          </span>
-          <span class="hs-card__text">
-            <Skeleton width="80%" height="14px" />
-            <Skeleton width="50%" height="13px" />
-          </span>
-        </div>
-      {/each}
-    </div>
-  </section>
+{#snippet placeholderShelf(section?: HomeSection)}
+  {#if section === undefined}
+    <section class="hs-home-section" aria-hidden="true">
+      <div class="hs-section-header">
+        <Skeleton width="160px" height="20px" />
+      </div>
+      <div class="hs-shelf">
+        {#each Array.from({ length: PLACEHOLDER_CARDS }, (_, index) => index) as card (card)}
+          <div class="hs-card">
+            <span class="hs-card__cover">
+              <Skeleton width="100%" height="100%" radius="art" />
+            </span>
+            <span class="hs-card__text">
+              <Skeleton width="80%" height="14px" />
+              <Skeleton width="50%" height="13px" />
+            </span>
+          </div>
+        {/each}
+      </div>
+    </section>
+  {:else}
+    {@const title = shelfTitle(section)}
+    <section class="hs-home-section" aria-label={title} aria-busy="true">
+      <SectionHeader {title} href={`/home/${section.id}`} />
+      <div class="hs-shelf" aria-hidden="true">
+        {#each Array.from({ length: PLACEHOLDER_CARDS }, (_, index) => index) as card (card)}
+          <div class="hs-card">
+            <span class="hs-card__cover">
+              <Skeleton width="100%" height="100%" radius="art" />
+            </span>
+            <span class="hs-card__text">
+              <Skeleton width="80%" height="14px" />
+              <Skeleton width="50%" height="13px" />
+            </span>
+          </div>
+        {/each}
+      </div>
+    </section>
+  {/if}
 {/snippet}
 
 <PageHeader title="Home" class="home-header" onnavigation={shell?.openNavigation} />
@@ -402,7 +423,7 @@
     {/if}
     {#each shelves as section (section.id)}
       {#if pending.includes(section.id)}
-        {@render placeholderShelf()}
+        {@render placeholderShelf(section)}
       {:else if section.kind === 'song'}
         <section class="hs-home-section" aria-label={section.title}>
           <SectionHeader title={section.title} href={`/home/${section.id}`} />

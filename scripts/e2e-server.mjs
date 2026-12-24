@@ -85,9 +85,18 @@ const GENERATED_PLAYLIST = { reference: 'fixture-weekly', name: 'Fixture Weekly'
 /** The tracks scanned from the music folder, with the sine they are built from. */
 const TRACKS = [
   { title: 'Test Song 1', track: 1, frequency: 440 },
-  { title: 'Test Song 2', track: 2, frequency: 550 },
+  {
+    title: 'Test Song 2',
+    track: 2,
+    frequency: 550,
+    lyrics: 'Plain line one\nPlain line two\n\nSecond verse line'
+  },
   { title: 'Test Song 3', track: 3, frequency: 660 }
 ];
+
+/** The synced sidecar lyrics written beside the first track. */
+const SIDECAR_LYRICS =
+  '[00:00.00]First fixture line\n[00:02.00]Second fixture line\n[00:04.00]Third fixture line\n';
 
 /** The audio file the simulated download serves, named as its candidate names it. */
 const DOWNLOAD_FILE = '01 - Hello Song.flac';
@@ -401,10 +410,12 @@ export async function setup() {
         title: track.title,
         artist: 'Test Artist',
         album: 'Test Album',
-        track: track.track
+        track: track.track,
+        ...(track.lyrics === undefined ? {} : { lyrics: track.lyrics })
       }
     );
   }
+  await writeFile(path.join(musicDir, '01 - Test Song 1.lrc'), SIDECAR_LYRICS);
   generateFlac(path.join(downloadsDir, DOWNLOAD_FILE), 440, DOWNLOAD_SECONDS, {
     title: "Someone Else's Song",
     artist: 'Someone Else',

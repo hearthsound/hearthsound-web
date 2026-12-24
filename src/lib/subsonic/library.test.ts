@@ -19,6 +19,7 @@ import {
   loadAlbum,
   loadArtist,
   loadArtistInfo,
+  loadLyrics,
   loadPlaylist,
   playlistNameProblem,
   removeFromLibrary,
@@ -205,5 +206,36 @@ describe('playlist names', () => {
     expect(playlistNameProblem('\u00e9'.repeat(255))).toBe(
       'A playlist name is at most 255 characters.'
     );
+  });
+});
+
+describe('lyrics reads', () => {
+  it('reads the structured lyrics of a song', async () => {
+    answerWith({
+      lyricsList: {
+        structuredLyrics: [
+          {
+            lang: 'und',
+            synced: true,
+            line: [{ start: 1000, value: 'First' }],
+            hearthsound: { source: '01 - Song.lrc', sourceKind: 'sidecar' }
+          }
+        ]
+      }
+    });
+
+    expect(await loadLyrics('tr_1')).toEqual({
+      synced: true,
+      source: '01 - Song.lrc',
+      lines: [{ text: 'First', atMs: 1000, verseBreak: false }]
+    });
+    expect(subsonic.get).toHaveBeenCalledWith('getLyricsBySongId', { id: 'tr_1' });
+  });
+
+  it('answers null when the song is not found', async () => {
+    vi.spyOn(subsonic, 'get').mockRejectedValue(
+      new SubsonicError({ code: 70, message: 'The requested data was not found.' })
+    );
+    expect(await loadLyrics('tr_missing')).toBeNull();
   });
 });

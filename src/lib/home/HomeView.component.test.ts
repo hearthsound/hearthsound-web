@@ -95,11 +95,22 @@ describe('Home shelves', () => {
       expect(rendered.queryByRole('region', { name: 'Recently Added' })).not.toBeNull()
     );
     expect(rendered.queryByText('Nothing to Show Yet')).toBeNull();
-    expect(rendered.queryByRole('region', { name: 'Recommended Albums' })).toBeNull();
-    // The shelf still on its way keeps a placeholder, so the row does not jump.
+    // The shelf still on its way shows its real title and link; only its cards
+    // are placeholders, so the row does not jump when the cards arrive.
+    const loading = rendered.queryByRole('region', { name: 'Recommended Albums' });
+    expect(loading).not.toBeNull();
+    expect(loading?.getAttribute('aria-busy')).toBe('true');
+    expect(loading?.querySelector('.hs-section-header')?.textContent).toContain(
+      'Recommended Albums'
+    );
+    expect(loading?.querySelector('.hs-section-header .hs-skeleton')).toBeNull();
+    expect(loading?.querySelector('.hs-shelf')?.getAttribute('aria-hidden')).toBe('true');
     expect(rendered.container.querySelectorAll('.hs-skeleton').length).toBeGreaterThan(0);
 
     slow.resolve(EMPTY);
+    await waitFor(() =>
+      expect(rendered.queryByRole('region', { name: 'Recommended Albums' })).toBeNull()
+    );
     await waitFor(() => expect(rendered.container.querySelectorAll('.hs-skeleton').length).toBe(0));
   });
 

@@ -2,11 +2,12 @@
  * The lyrics the now-playing panel draws.
  *
  * A song's lyrics are a source's name and either lines with a time or lines
- * without one. No server source provides them yet (milestone A5): the panel
- * renders whatever {@link Lyrics} value it is given, and the queue is what
- * shows until one arrives. The timing helpers here are what the synced panel
- * follows and the unsynced panel splits by verse.
+ * without one. The server answers them through `getLyricsBySongId`, and
+ * {@link lyricsFromList} turns that answer into the value the panel renders.
+ * The timing helpers here are what the synced panel follows and the unsynced
+ * panel splits by verse.
  */
+import type { StructuredLyrics } from '#lib/subsonic/types';
 
 /** One line of lyrics. */
 export interface LyricsLine {
@@ -71,4 +72,49 @@ export function versesOf(lyrics: Lyrics): string[][] {
     verses[verses.length - 1].push(line.text);
   }
   return verses;
+}
+
+/**
+ * Builds the panel's view of a `getLyricsBySongId` answer.
+ *
+ * The first entry that is synced with lines wins, so a server that answers
+ * more than one document still shows the timed one; when none is synced the
+ * first entry with lines is used. Unsynced blank lines are dropped and become
+ * a verse break on the line that follows, and the document's offset shifts
+ * every line's time.
+ *
+ * @param entries The structured documents the server answered.
+ * @returns The lyrics, or `null` when no entry has any lines.
+ */
+export function lyricsFromList(entries: readonly StructuredLyrics[]): Lyrics | null {
+  const withLines = entries.filter((entry) => (entry.line ?? []).length > 0);
+  const first = withLines[0];
+  if (first === undefined) {
+    return null;
+  }
+  const entry = withLines.find((candidate) => candidate.synced) ?? first;
+  const source = entry.hearthsound?.source ?? 'this server';
+  const offset = entry.offset ?? 0;
+  const lines: LyricsLine[] = [];
+  const entryLines = entry.line ?? [];
+  if (entry.synced) {
+    for (const line of entryLines) {
+      lines.push({
+        text: line.value,
+        atMs: Math.max(0, (line.start ?? 0) - offset),
+        verseBreak: false
+      });
+    }
+  } else {
+    let verseBreak = false;
+    for (const line of entryLines) {
+      if (line.value.trim() === '') {
+        verseBreak = true;
+        continue;
+      }
+      lines.push({ text: line.value, atMs: null, verseBreak });
+      verseBreak = false;
+    }
+  }
+  return { synced: entry.synced, lines, source };
 }

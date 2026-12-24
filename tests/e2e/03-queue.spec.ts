@@ -12,7 +12,7 @@
  *
  * The queue is not a route: the sidebar row and the player's surfaces open the
  * overlay, an empty queue keeps it shut, and Escape and the chevron close it.
- * With no lyrics source yet, the Lyrics | Queue switch is absent and the right
+ * A song without lyrics keeps the Lyrics | Queue switch absent, so the right
  * column is the queue, whose rows start on the panel's own edge.
  *
  * The player also remembers what it was playing: a reload brings the same song
@@ -92,12 +92,15 @@ test('the panel hands its right column to the queue', async ({ page, context }) 
   await waitForLibrary(context);
 
   await page.goto(`${state().baseUrl}/library/songs`);
-  await page.locator('.hs-track-row').first().locator('.hs-track-row__lead').click({ force: true });
+  await page
+    .locator('.hs-track-row', { hasText: 'Test Song 3' })
+    .locator('.hs-track-row__lead')
+    .click({ force: true });
   await openNowPlaying(page);
 
   const view = page.locator('.hs-now-playing');
 
-  // No lyrics source exists yet, so the Lyrics | Queue switch is absent and the
+  // Test Song 3 has no lyrics, so the Lyrics | Queue switch is absent and the
   // queue is what the right column shows (p19 C, p19-r1).
   await expect(view.locator('.hs-now-playing__switch')).toHaveCount(0);
   await expect(view.locator('.hs-now-playing__panel .hs-track-list')).toBeVisible();

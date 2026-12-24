@@ -8,10 +8,10 @@
 
   Desktop puts the cover, title, feedback, seek and transport in one centred
   column beside the queue panel; phones stack the same parts in one scroll.
-  The server has no lyrics source yet (A5), so the Lyrics | Queue switch is
-  absent and the right column shows the queue, exactly as the no-lyrics case
-  asks (p19 C, p19-r1); a lyrics value brings the switch and the lyrics panel
-  with it.
+  The Lyrics | Queue switch appears when the current song has lyrics: the
+  panel renders the server's answer through `getLyricsBySongId`, and a song
+  without lyrics shows the queue with no switch, exactly as the no-lyrics case
+  asks (p19 C, p19-r1).
 
   A track being fetched shows its k10 pill beside the title and the spinner in
   the play disc; a failed fetch becomes a retry disc, and the Failed pill's
@@ -69,10 +69,11 @@
   /**
    * The current song's lyrics, or `null` when there are none.
    *
-   * No server source provides lyrics yet (A5); the panel renders a value here
-   * when one arrives, and the queue is what shows until then.
+   * Fetched through `getLyricsBySongId`; cleared as soon as the song changes so
+   * the previous song's lyrics never show against the new one.
    */
-  const lyrics = $state<Lyrics | null>(null);
+  let lyrics = $state<Lyrics | null>(null);
+  let lyricsGeneration = 0;
   /** Which tab of the right panel shows. */
   let view = $state('lyrics');
   const current = $derived(player.queue.current);
@@ -146,6 +147,31 @@
       .catch(() => {
         if (generation === qualityGeneration) {
           quality = null;
+        }
+      });
+  });
+
+  // The lyrics come from `getLyricsBySongId` and are fetched again whenever the
+  // current track or its stored file changes.
+  $effect(() => {
+    const id = current?.id;
+    void qualityVersion;
+    const generation = (lyricsGeneration += 1);
+    if (id === undefined) {
+      lyrics = null;
+      return;
+    }
+    lyrics = null;
+    void libraryApi
+      .lyrics(id)
+      .then((result) => {
+        if (generation === lyricsGeneration) {
+          lyrics = result;
+        }
+      })
+      .catch(() => {
+        if (generation === lyricsGeneration) {
+          lyrics = null;
         }
       });
   });

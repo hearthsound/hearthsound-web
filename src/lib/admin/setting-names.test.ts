@@ -12,6 +12,10 @@ describe('setting names', () => {
     expect(settingName('upgrades.schedule')).toBe('Upgrade schedule (cron)');
     expect(settingName('upgrades.max_per_run')).toBe('Songs to upgrade per night');
     expect(settingName('upgrades.include_cached')).toBe('Also upgrade cached songs');
+    expect(settingName('lyrics.timeout_ms')).toBe('Lyrics lookup time limit');
+    expect(settingName('lyrics.retry_after_hours')).toBe(
+      'Hours before asking again for missing lyrics'
+    );
     expect(settingName('auth.login_rate_limit_per_minute')).toBe(
       'Failed sign-ins allowed per minute'
     );

@@ -4,7 +4,9 @@
  */
 import { describe, expect, it } from 'vitest';
 
-import { currentLineIndex, versesOf } from './lyrics.svelte';
+import type { StructuredLyrics } from '#lib/subsonic/types';
+
+import { currentLineIndex, lyricsFromList, versesOf } from './lyrics.svelte';
 import type { Lyrics, LyricsLine } from './lyrics.svelte';
 
 /**
@@ -82,5 +84,107 @@ describe('verses', () => {
 
   it('has no verses without lines', () => {
     expect(versesOf({ synced: false, source: 'Fixture', lines: [] })).toEqual([]);
+  });
+});
+
+/**
+ * Builds one structured document the server answered.
+ *
+ * @param overrides The members to replace.
+ * @returns The document.
+ */
+function structured(overrides: Partial<StructuredLyrics> = {}): StructuredLyrics {
+  return {
+    lang: 'und',
+    synced: true,
+    line: [{ start: 1000, value: 'one' }],
+    hearthsound: { source: '01 - Song.lrc', sourceKind: 'sidecar' },
+    ...overrides
+  };
+}
+
+describe('lyrics from a structured list', () => {
+  it('answers null when no entry has lines', () => {
+    expect(lyricsFromList([])).toBeNull();
+    expect(lyricsFromList([structured({ line: [] })])).toBeNull();
+    expect(lyricsFromList([structured({ line: undefined })])).toBeNull();
+  });
+
+  it('prefers a synced entry over an earlier unsynced one', () => {
+    const result = lyricsFromList([
+      structured({
+        synced: false,
+        line: [{ value: 'plain' }],
+        hearthsound: { source: 'plain', sourceKind: 'embedded' }
+      }),
+      structured({
+        synced: true,
+        line: [{ start: 500, value: 'timed' }],
+        hearthsound: { source: 'synced', sourceKind: 'plugin' }
+      })
+    ]);
+    expect(result).toEqual({
+      synced: true,
+      source: 'synced',
+      lines: [line('timed', 500)]
+    });
+  });
+
+  it('uses the first entry with lines when none is synced', () => {
+    const result = lyricsFromList([
+      structured({
+        synced: false,
+        line: [{ value: 'first' }],
+        hearthsound: { source: 'embedded tags', sourceKind: 'embedded' }
+      }),
+      structured({
+        synced: false,
+        line: [{ value: 'second' }],
+        hearthsound: { source: 'other', sourceKind: 'plugin' }
+      })
+    ]);
+    expect(result?.source).toBe('embedded tags');
+    expect(result?.lines).toEqual([line('first', null)]);
+  });
+
+  it('applies the offset and never goes below zero', () => {
+    const result = lyricsFromList([
+      structured({
+        offset: 500,
+        line: [
+          { start: 2000, value: 'one' },
+          { start: 300, value: 'two' }
+        ]
+      })
+    ]);
+    expect(result?.lines.map((entry) => entry.atMs)).toEqual([1500, 0]);
+  });
+
+  it('drops unsynced blank lines and marks the next line as a verse break', () => {
+    const result = lyricsFromList([
+      structured({
+        synced: false,
+        line: [
+          { value: 'verse one' },
+          { value: '' },
+          { value: 'verse two' },
+          { value: '   ' },
+          { value: '' },
+          { value: 'verse three' }
+        ],
+        hearthsound: { source: 'plain', sourceKind: 'plugin' }
+      })
+    ]);
+    expect(result?.synced).toBe(false);
+    expect(result?.lines).toEqual([
+      line('verse one', null),
+      line('verse two', null, true),
+      line('verse three', null, true)
+    ]);
+  });
+
+  it('falls back to this server when the source is absent', () => {
+    const result = lyricsFromList([structured({ hearthsound: undefined })]);
+    expect(result?.source).toBe('this server');
   });
 });
