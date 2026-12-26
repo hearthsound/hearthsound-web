@@ -230,6 +230,56 @@ test('Home shows Recommended Stations, starts and pauses a station, and the acco
   await expect(page.getByRole('button', { name: /^Artist Spacing/ })).toBeVisible();
 });
 
+test('other song menus and the Recommended Stations full list start radios', async ({
+  page,
+  context
+}) => {
+  test.setTimeout(60_000);
+  await prepare(page, context);
+
+  await page.goto(`${state().baseUrl}/library/songs`);
+  const songRow = page.locator('.hs-track-row', { hasText: 'Test Song 2' }).first();
+  await songRow.hover();
+  await songRow.getByRole('button', { name: 'More Actions' }).click();
+  await page.getByRole('menuitem', { name: 'Start Radio', exact: true }).click();
+  await expect(page.locator('.player-bar .hs-player__title')).toHaveText('Test Song 2');
+
+  await openNowPlaying(page);
+  await showQueue(page);
+  const view = page.locator('.hs-now-playing');
+  await view.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(view.locator('.hs-now-playing__context')).toContainText('Test Song 2 Radio');
+  await view.getByRole('button', { name: 'Stop Radio', exact: true }).click();
+
+  await view.getByRole('button', { name: 'More Actions', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Start Radio', exact: true }).click();
+  await expect(view.locator('.hs-now-playing__context')).toContainText('Test Song 2 Radio');
+  await view.getByRole('button', { name: 'Stop Radio', exact: true }).click();
+  await view.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await page.goto(`${state().baseUrl}/home/recommended-stations`);
+  await expect(
+    page.getByRole('heading', { name: 'Recommended Stations', exact: true })
+  ).toBeVisible({
+    timeout: 30_000
+  });
+  const card = page.getByRole('button', { name: 'Start Test Artist Radio' });
+  await expect(card).toBeVisible();
+  await card.click();
+  const active = page.getByRole('button', { name: /^(Pause|Play) Test Artist Radio$/ });
+  await expect(active).toBeVisible({ timeout: 30_000 });
+  await active.click();
+  await expect(
+    page.getByRole('button', { name: /^(Pause|Play) Test Artist Radio$/ })
+  ).toBeVisible();
+  await openNowPlaying(page);
+  await showQueue(page);
+  await expect(view.locator('.hs-now-playing__queue-heading h3')).toContainText(
+    'Test Artist Radio'
+  );
+  await view.getByRole('button', { name: 'Stop Radio', exact: true }).click();
+});
+
 test('a song menu starts a track station and the queue follows the radio rules', async ({
   page,
   context
@@ -502,4 +552,15 @@ test('at phone width a station starts from Home and the queue bar stays usable',
   await expect(view.locator('.hs-now-playing__queue-heading h3')).toContainText(
     'Test Artist Radio'
   );
+  await view.getByRole('button', { name: 'Stop Radio', exact: true }).click();
+  await view.getByRole('button', { name: 'Close', exact: true }).click();
+
+  await page.goto(`${state().baseUrl}/library/albums`);
+  await page
+    .getByRole('link', { name: /^Test Album/ })
+    .first()
+    .click();
+  await page.getByRole('button', { name: 'Start Radio', exact: true }).click();
+  await page.locator('.player-mini .hs-player__now-playing').click();
+  await expect(view.locator('.hs-now-playing__context')).toContainText('Test Album Radio');
 });
