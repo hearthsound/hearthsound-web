@@ -76,6 +76,14 @@ const RADIO_CATALOG_TRACKS = [1, 2, 3, 4, 5].map((number) => ({
   durationMs: 180_000
 }));
 
+/** The fresh catalog tracks only the autoplay test uses, never played earlier. */
+const AUTOPLAY_CATALOG_TRACKS = [1, 2, 3, 4, 5].map((number) => ({
+  id: `autoplay-catalog-track-${number}`,
+  title: `Autoplay Song ${number}`,
+  artists: ['Radio Artist'],
+  durationMs: 180_000
+}));
+
 /** The artist the album catalog fixture credits, which the discovery tables name. */
 const CATALOG_ARTIST = 'Fixture Artist';
 
@@ -290,7 +298,7 @@ async function startSink() {
       response.writeHead(200, { 'content-type': 'application/json' });
       if (requested.pathname === '/catalog') {
         const query = (requested.searchParams.get('q') ?? '').toLowerCase();
-        const tracks = RADIO_CATALOG_TRACKS.filter(
+        const tracks = [...RADIO_CATALOG_TRACKS, ...AUTOPLAY_CATALOG_TRACKS].filter(
           (track) =>
             track.id === query ||
             query.includes(track.title.toLowerCase()) ||

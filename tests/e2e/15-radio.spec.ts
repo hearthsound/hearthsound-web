@@ -64,6 +64,15 @@ const RADIO_SONGS = [
   'Radio Song 5'
 ];
 
+/** The five fresh titles only the autoplay test uses, never played earlier. */
+const AUTOPLAY_SONGS = [
+  'Autoplay Song 1',
+  'Autoplay Song 2',
+  'Autoplay Song 3',
+  'Autoplay Song 4',
+  'Autoplay Song 5'
+];
+
 /** The one-based candidate list that makes the acquisition fixture answer each song. */
 function candidateConfig(): Record<string, unknown> {
   return {
@@ -462,6 +471,34 @@ test('autoplay continues after a long queue and the queue bar stays pinned while
   test.setTimeout(180_000);
   await prepare(page, context);
 
+  // Earlier radio specs may already have played every album-catalog fixture
+  // song, and the last 50 played songs are excluded from a station. Point the
+  // autoplay station at catalog tracks only this test plays.
+  const slugs = await providerSlugs(context);
+  if (!slugs.includes(RADIO_SKIP_SLUG)) {
+    await createProvider(context, {
+      slug: RADIO_SKIP_SLUG,
+      pluginId: HTTP_CATALOG,
+      displayName: 'Radio HTTP catalog',
+      serverConfig: { url: `${state().sinkUrl}/catalog` },
+      hostConfig: null
+    });
+  }
+  const suggestions = AUTOPLAY_SONGS.map((title) => ({ title, artists: [RADIO_ARTIST] }));
+  await patchProvider(context, SCROBBLE_SLUG, {
+    serverConfig: {
+      ...state().scrobbleConfig,
+      similarTracks: suggestions,
+      similarArtists: [],
+      genreTracks: suggestions,
+      genreArtists: [],
+      topTracks: suggestions,
+      recommended: suggestions
+    }
+  });
+  await setLayer(context, 'catalog', [RADIO_SKIP_SLUG, HELLO_SLUG]);
+  await setLayer(context, 'discovery', [SCROBBLE_SLUG]);
+
   const locals = (await searchSongs(context, 'Test Song')).filter(
     (song) =>
       typeof song.title === 'string' &&
@@ -525,6 +562,10 @@ test('autoplay continues after a long queue and the queue bar stays pinned while
     timeout: 30_000
   });
   await expect(view.locator('.hs-now-playing__context')).toContainText('Autoplay');
+
+  await patchProvider(context, SCROBBLE_SLUG, { serverConfig: state().scrobbleConfig });
+  await setLayer(context, 'catalog', [CATALOG_SLUG, HELLO_SLUG]);
+  await setLayer(context, 'discovery', [SCROBBLE_SLUG]);
 });
 
 test('at phone width a station starts from Home and the queue bar stays usable', async ({
