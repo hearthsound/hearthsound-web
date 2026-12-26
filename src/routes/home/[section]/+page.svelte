@@ -17,8 +17,11 @@
   import AlbumCard from '#lib/components/AlbumCard.svelte';
   import { albumLabels } from '#lib/library/editions';
   import ArtistCard from '#lib/components/ArtistCard.svelte';
+  import RecentCard from '#lib/components/RecentCard.svelte';
   import SongRow from '#lib/components/SongRow.svelte';
   import StationCard from '#lib/components/StationCard.svelte';
+  import { playPlaylist } from '#lib/library/play-playlist';
+  import { playlistCovers } from '#lib/library/playlist-covers';
   import { loadCollection } from '#lib/library/queue-source';
   import type { RadioStationView } from '#lib/radio/api';
   import { canUpload } from '#lib/nav';
@@ -27,8 +30,10 @@
   import { PagedList } from '#lib/paging.svelte';
   import type { PageLoader } from '#lib/paging.svelte';
   import { player } from '#lib/player/player.svelte';
-  import { coverArtUrl } from '#lib/player/stream';
   import { queueItemOf } from '#lib/player/tracks';
+  import { recentAlbumLabels } from '#lib/recent/album-labels';
+  import { recentKey } from '#lib/recent/api';
+  import type { RecentItemView } from '#lib/recent/api';
   import { session } from '#lib/stores/session.svelte';
   import { toasts } from '#lib/stores/toasts.svelte';
   import type { Song } from '#lib/library/song';
@@ -50,7 +55,8 @@
     | { kind: 'artist'; id: string; artist: ArtistID3 }
     | { kind: 'playlist'; id: string; playlist: Playlist }
     | { kind: 'song'; id: string; song: Child }
-    | { kind: 'station'; id: string; station: RadioStationView };
+    | { kind: 'station'; id: string; station: RadioStationView }
+    | { kind: 'recent'; id: string; recent: RecentItemView };
 
   const id = $derived(page.params.section ?? '');
   const section = $derived(HOME_SECTION_BY_ID[id]);
@@ -81,6 +87,10 @@
   const stations = $derived(
     rows.items.flatMap((item) => (item.kind === 'station' ? [item.station] : []))
   );
+  const recent = $derived(
+    rows.items.flatMap((item) => (item.kind === 'recent' ? [item.recent] : []))
+  );
+  const recentLabels = $derived(recentAlbumLabels(recent));
 
   /** The title the read named, which is the seed artist's name on one shelf. */
   let readTitle = $state<string | null>(null);
@@ -95,7 +105,9 @@
           ? playlists.length
           : section?.kind === 'station'
             ? stations.length
-            : albums.length
+            : section?.kind === 'recent'
+              ? recent.length
+              : albums.length
   );
 
   /** Whether the page still belongs to the first read. */
@@ -140,6 +152,11 @@
             kind: 'station' as const,
             id: `${station.kind}:${station.id ?? station.genre ?? station.title}`,
             station
+          })),
+          ...answer.recent.map((recent) => ({
+            kind: 'recent' as const,
+            id: recentKey(recent),
+            recent
           }))
         ],
         next: answer.next
@@ -165,7 +182,7 @@
       try {
         const collection = await loadCollection('liked', song.id);
         if (collection !== null && collection.items.length > 0) {
-          player.play(collection.items, collection.startIndex);
+          player.play(collection.items, collection.startIndex, { kind: 'track', id: song.id });
         }
       } catch (error) {
         toasts.push(
@@ -178,7 +195,7 @@
       return;
     }
     const index = songs.findIndex((entry) => entry.id === song.id);
-    player.play(songs.map(queueItemOf), index < 0 ? 0 : index);
+    player.play(songs.map(queueItemOf), index < 0 ? 0 : index, { kind: 'track', id: song.id });
   }
 </script>
 
@@ -350,7 +367,8 @@
               name={playlist.name}
               songs={playlist.songCount ?? 0}
               href={`/playlist/${playlist.id}`}
-              covers={playlist.coverArt === undefined ? [] : [coverArtUrl(playlist.coverArt, 300)]}
+              covers={playlistCovers(playlist, 300)}
+              onplay={() => void playPlaylist(playlist.id)}
             />
           {/each}
           {#if rows.loading}
@@ -358,6 +376,36 @@
           {/if}
         </div>
       </EndlessLoader>
+    {/if}
+  {:else if section.kind === 'recent'}
+    {#if busy && recent.length === 0}
+      <div class="loading" aria-busy="true">
+        <span class="hs-visually-hidden" role="status">Loading...</span>
+        <div class="hs-card-grid cards" bind:this={albumGrid}>
+          <CardPlaceholders items={0} grid={albumGrid} rows={2} />
+        </div>
+      </div>
+    {:else if recent.length === 0}
+      <div class="state">
+        <StatusPage
+          level={2}
+          icon="adwaita-album"
+          title="Nothing Played Yet"
+          text="Albums, artists, playlists and stations you play show up here."
+        />
+      </div>
+    {:else}
+      <div class="hs-card-grid cards">
+        {#each recent as item (recentKey(item))}
+          <RecentCard
+            {item}
+            albumTitle={item.album == null ? undefined : recentLabels.titles.get(item.album.id)}
+            albumSubtitle={item.album == null
+              ? undefined
+              : recentLabels.subtitles.get(item.album.id)}
+          />
+        {/each}
+      </div>
     {/if}
   {:else if busy && items === 0}
     <div class="loading" aria-busy="true">

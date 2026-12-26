@@ -35,6 +35,7 @@
   import { navigate } from '#lib/navigation';
   import { player } from '#lib/player/player.svelte';
   import { queueItemOf } from '#lib/player/tracks';
+  import type { RecentSource } from '#lib/recent/api';
   import { topResultOf } from '#lib/search/top-result';
   import type { TopResultView } from '#lib/search/top-result';
   import { returnFromSearch } from '#lib/search-navigation';
@@ -220,7 +221,7 @@
     if (index < 0) {
       return;
     }
-    player.play(songs.map(queueItemOf), index);
+    player.play(songs.map(queueItemOf), index, { kind: 'track', id: song.id });
   }
 
   /**
@@ -228,9 +229,14 @@
    *
    * @param source The collection to queue.
    * @param what The entity kind, for the failure toast.
+   * @param recent What the listener chose to play.
    */
-  async function playCollection(source: QueueSource, what: string): Promise<void> {
-    await playEntity(loadCollection(source), what);
+  async function playCollection(
+    source: QueueSource,
+    what: string,
+    recent: RecentSource
+  ): Promise<void> {
+    await playEntity(loadCollection(source), what, recent);
   }
 
   /**
@@ -238,12 +244,17 @@
    *
    * @param read The pending queue.
    * @param what The entity kind, for the failure toast.
+   * @param recent What the listener chose to play.
    */
-  async function playEntity(read: Promise<CollectionQueue | null>, what: string): Promise<void> {
+  async function playEntity(
+    read: Promise<CollectionQueue | null>,
+    what: string,
+    recent: RecentSource
+  ): Promise<void> {
     try {
       const collection = await read;
       if (collection !== null && collection.items.length > 0) {
-        player.play(collection.items, collection.startIndex);
+        player.play(collection.items, collection.startIndex, recent);
       }
     } catch (error) {
       toasts.push(
@@ -288,13 +299,19 @@
   function playTop(result: TopResultView): void {
     const entity = result.entity;
     if (entity.kind === 'artist') {
-      void playCollection(`artist:${entity.artist.id}`, 'artist');
+      void playCollection(`artist:${entity.artist.id}`, 'artist', {
+        kind: 'artist',
+        id: entity.artist.id
+      });
     } else if (entity.kind === 'album') {
-      void playEntity(loadAlbumQueue(entity.album.id), 'album');
+      void playEntity(loadAlbumQueue(entity.album.id), 'album', {
+        kind: 'album',
+        id: entity.album.id
+      });
     } else {
       const index = songs.findIndex((song) => song.id === entity.track.id);
       if (index >= 0) {
-        player.play(songs.map(queueItemOf), index);
+        player.play(songs.map(queueItemOf), index, { kind: 'track', id: entity.track.id });
       }
     }
   }

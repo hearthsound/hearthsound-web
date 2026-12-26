@@ -103,7 +103,7 @@
       player.failureReason,
       player.streamFailure,
       hasAcquisitionSource(session.systemInfo),
-      player.radioWaiting
+      player.radioWaiting || player.recovering
     )
   );
   /** The seed page a radio context line links to, when the seed has one. */

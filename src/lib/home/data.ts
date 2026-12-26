@@ -21,6 +21,8 @@ import {
 } from '#lib/subsonic/library';
 import { listStations } from '#lib/radio/api';
 import type { RadioStationView } from '#lib/radio/api';
+import { listRecent } from '#lib/recent/api';
+import type { RecentItemView } from '#lib/recent/api';
 import type { AlbumID3, ArtistID3, Child, Playlist, Starred2 } from '#lib/subsonic/types';
 
 import { HOME_SECTION_BY_ID } from './sections';
@@ -76,6 +78,8 @@ export interface HomeContent {
   playlists: Playlist[];
   /** The stations of the Recommended Stations shelf. */
   stations: RadioStationView[];
+  /** The cards of the Recently Played shelf. */
+  recent: RecentItemView[];
   /**
    * The title to draw instead of the section's own, when the read names one:
    * Because You Listen to carries the seed artist's name.
@@ -107,7 +111,6 @@ export interface HomePageContent extends HomeContent {
 
 /** The `getAlbumList2` order behind each album section. */
 const ALBUM_ORDERS: Readonly<Record<string, AlbumListType>> = {
-  'recently-played': 'recent',
   'recently-added': 'newest',
   'most-played': 'frequent',
   'highest-rated': 'highest',
@@ -116,7 +119,6 @@ const ALBUM_ORDERS: Readonly<Record<string, AlbumListType>> = {
 
 /** The sections whose full list may page through an album order. */
 const PAGEABLE: Readonly<Record<string, true>> = {
-  'recently-played': true,
   'recently-added': true,
   'most-played': true,
   'highest-rated': true
@@ -148,12 +150,17 @@ export function createHomeShelfReader(
       artists: [],
       songs: [],
       playlists: [],
-      stations: []
+      stations: [],
+      recent: []
     };
     if (HOME_SECTION_BY_ID[id] === undefined) {
       return content;
     }
 
+    if (id === 'recently-played') {
+      content.recent = (await listRecent(size)).slice(0, size);
+      return content;
+    }
     if (id === 'recommended-albums') {
       content.albums = (await libraryApi.recommendedAlbums(size)).slice(0, size);
       return content;
@@ -235,9 +242,15 @@ export async function loadHomePage(
     songs: [],
     playlists: [],
     stations: [],
+    recent: [],
     next: null
   };
   if (section === undefined) {
+    return page;
+  }
+
+  if (id === 'recently-played') {
+    page.recent = await listRecent(HOME_LONG_LIST_SIZE);
     return page;
   }
 

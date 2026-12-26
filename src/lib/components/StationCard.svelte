@@ -26,11 +26,28 @@
 
   let { station }: Props = $props();
 
-  const seed = $derived<RadioSeed>(
-    station.kind === 'genre'
-      ? { kind: 'genre', genre: station.genre ?? '' }
-      : { kind: 'artist', id: station.id ?? '' }
-  );
+  /**
+   * Builds the seed a station card starts or matches.
+   *
+   * @param view The station the server named.
+   * @returns The seed for each of the five station kinds.
+   */
+  function stationSeed(view: RadioStationView): RadioSeed {
+    if (view.kind === 'genre') {
+      return { kind: 'genre', genre: view.genre ?? '' };
+    }
+    if (
+      view.kind === 'track' ||
+      view.kind === 'artist' ||
+      view.kind === 'album' ||
+      view.kind === 'playlist'
+    ) {
+      return { kind: view.kind, id: view.id ?? '' };
+    }
+    return { kind: 'artist', id: view.id ?? '' };
+  }
+
+  const seed = $derived<RadioSeed>(stationSeed(station));
   const covers = $derived(station.covers.map((id) => coverArtUrl(id, 300)));
   const busy = $derived(player.radioStarting === seedKey(seed));
   const active = $derived(

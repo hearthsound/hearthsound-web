@@ -23,7 +23,7 @@
   import GeneratedPlaylistDialog from '#lib/library/GeneratedPlaylistDialog.svelte';
   import { addPlaylistSource } from '#lib/library/playlist-write';
   import type { PlaylistSource } from '#lib/library/playlist-write';
-  import { coverArtUrl } from '#lib/player/stream';
+  import { playlistCovers } from '#lib/library/playlist-covers';
   import { toasts } from '#lib/stores/toasts.svelte';
   import { libraryApi } from '#lib/subsonic/library';
   import type { Playlist } from '#lib/subsonic/types';
@@ -158,9 +158,7 @@
         <MenuItem label={playlist.name} onselect={() => void choose(playlist)}>
           {#snippet leading()}
             <span class="hs-menu__cover">
-              <Mosaic
-                covers={playlist.coverArt === undefined ? [] : [coverArtUrl(playlist.coverArt, 56)]}
-              />
+              <Mosaic covers={playlistCovers(playlist, 56)} />
             </span>
           {/snippet}
         </MenuItem>

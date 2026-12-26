@@ -135,6 +135,22 @@ export class Prewarmer {
     }
   }
 
+  /**
+   * Forgets the recent-memory of one track and names it again at once.
+   *
+   * This is for a track whose file was reported unavailable after the client
+   * had already named it: the server searches it again, so a retry is prepared
+   * without waiting out the memory.
+   *
+   * @param id The track's client id.
+   * @returns Nothing.
+   */
+  refocus(id: string): void {
+    this.#focused.delete(id);
+    this.#listed.delete(id);
+    this.focus(id);
+  }
+
   /** Names the batch that collected since its first row mounted. */
   #flush(): void {
     this.#timer = null;

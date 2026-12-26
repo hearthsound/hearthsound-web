@@ -93,10 +93,9 @@
   /** Whether the entries are known: a seed from the list carries the count, not the songs. */
   const entriesLoaded = $derived(playlist?.entry !== undefined);
   const covers = $derived(
-    entries
-      .map((entry) => entry.coverArt)
+    [...new Set(entries.map((entry) => entry.coverArt))]
       .filter((cover): cover is string => cover !== undefined && cover !== '')
-      .slice(0, 4)
+      .slice(0, 8)
       .map((cover) => coverArtUrl(cover, 232))
   );
   const details = $derived(playlist === null ? [] : detailLines(playlist));
@@ -181,7 +180,7 @@
       if (collection === null || collection.items.length === 0) {
         return;
       }
-      player.play(collection.items, collection.startIndex);
+      player.play(collection.items, collection.startIndex, { kind: 'playlist', id });
       player.setShuffle(shuffle);
     } catch (error) {
       toasts.push(

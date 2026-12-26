@@ -6,9 +6,10 @@
  * track or four minutes have passed, publishes the browser's media session so
  * the system controls work, and declares the queue to the server so its
  * prefetch scheduler can look ahead. A stream that fails as a stored file is
- * retried once as a transcode; a failure after that offers the retry disc, and
- * the queue stays where it is rather than skipping a track the user never
- * heard.
+ * retried once as a transcode; a failure after that is retried twice more, a
+ * short wait apart, and only then offers the retry disc. An automatically
+ * chosen song whose fetch or stream keeps failing is skipped, up to three in a
+ * row; one the listener chose stays where it is with Retry.
  *
  * The queue holds the id the user asked for; the id that streams is the one the
  * player reports and retries, and it differs when the track had to be acquired
@@ -34,6 +35,8 @@ import type { VendorApi } from '#lib/subsonic/vendor';
 import type { FailureReason, PlayQueue } from '#lib/subsonic/types';
 import { RadioApiError, radioApi as defaultRadioApi } from '#lib/radio/api';
 import type { RadioApi } from '#lib/radio/api';
+import { recordRecent } from '#lib/recent/api';
+import type { RecentSource } from '#lib/recent/api';
 import { imageLoader } from '#lib/ui/image-loader';
 
 import { AcquireFlow } from './acquire.svelte';
@@ -84,6 +87,15 @@ import type { StreamFormat } from './stream';
 /** How early an `ended` event before the track's duration counts as a failed stream. */
 const EARLY_END_SECS = 2;
 
+/** The delays between automatic stream retries, in milliseconds. */
+const STREAM_RETRY_DELAYS_MS = [500, 2000] as const;
+
+/** How far past a retry's position playback must move to reset the retry count, in seconds. */
+const STREAM_RETRY_RECOVERY_SECS = 10;
+
+/** How many automatically chosen songs in a row may be skipped before stopping. */
+const MAX_AUTO_SKIPS = 3;
+
 /** The repeat modes radio mode cycles through: `all` is skipped. */
 const RADIO_REPEAT_CYCLE: Readonly<Record<RepeatMode, RepeatMode>> = {
   off: 'song',
@@ -120,8 +132,10 @@ export interface PlayerOptions {
   storage?: PlaybackStorage | null;
   /** The radio calls to make; the client's own radio API when absent. */
   radioApi?: RadioApi;
-  /** The prewarmer the next radio item is named to. */
-  prewarm?: Pick<Prewarmer, 'focus'>;
+  /** The prewarmer the next song is named to. */
+  prewarm?: Pick<Prewarmer, 'focus' | 'refocus'>;
+  /** Records what the listener chose to play; the client's call when absent. */
+  recent?: (source: RecentSource) => void | Promise<void>;
   /** The loaders that warm the next song's lyrics and cover. */
   preload?: {
     /**
@@ -154,7 +168,8 @@ export class Player {
 
   readonly #api: VendorApi;
   readonly #radioApi: RadioApi;
-  readonly #prewarm: Pick<Prewarmer, 'focus'>;
+  readonly #prewarm: Pick<Prewarmer, 'focus' | 'refocus'>;
+  readonly #recent: (source: RecentSource) => void | Promise<void>;
   readonly #preload: {
     lyrics(id: string): void;
     cover(coverArt: string): void;
@@ -236,6 +251,21 @@ export class Player {
   /** The last queue item id autoplay found nothing for. */
   #autoplayFailedFor: string | null = null;
 
+  /** How the current track was chosen: by the listener or by the queue moving on. */
+  #origin: 'picked' | 'advanced' = 'picked';
+
+  /** How many automatically chosen songs in a row failed before playing. */
+  #skippedCount = 0;
+
+  /** How many stream retries the current track has used. */
+  #streamRetries = 0;
+
+  /** The position the current stream retry resumes at, in seconds. */
+  #streamRetryPosition = 0;
+
+  /** The timer of a scheduled stream retry, or `null` when none waits. */
+  #streamRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
   /** Whether playback is running. */
   playing = $state(false);
 
@@ -247,6 +277,14 @@ export class Player {
    * for both (A-web-player-7).
    */
   streamFailure = $state(false);
+
+  /**
+   * Whether a failed stream is waiting for an automatic retry.
+   *
+   * The bar and the now-playing disc spin while this is true, like a fetch in
+   * flight.
+   */
+  recovering = $state(false);
 
   /** How far into the current track playback is, in seconds. */
   positionSecs = $state(0);
@@ -296,6 +334,7 @@ export class Player {
     this.#api = options.api ?? vendor;
     this.#radioApi = options.radioApi ?? defaultRadioApi;
     this.#prewarm = options.prewarm ?? prewarmer;
+    this.#recent = options.recent ?? recordRecent;
     this.#preload = options.preload ?? {
       lyrics: (id) => preloadLyrics(id),
       cover: (coverArt) => {
@@ -319,7 +358,7 @@ export class Player {
     this.#acquire = new AcquireFlow({
       api: this.#api,
       onReady: (mode) => this.#onAcquired(mode),
-      onFailed: (message, details) => this.#toasts.push(message, 'error', details),
+      onFailed: (message, details) => this.#onFailed(message, details),
       onAbandoned: (acquisitionId, trackId) => this.#abandon(acquisitionId, trackId)
     });
     this.#saved = new SavedQueueSync({
@@ -557,8 +596,8 @@ export class Player {
     } else {
       const next = REPEAT_CYCLE[this.repeat];
       this.repeat = next;
-      if (next === 'all' && this.radio?.kind === 'queue') {
-        this.stopRadio();
+      if (next === 'all') {
+        this.endAutoplay();
       }
     }
     this.#persistSettings();
@@ -606,8 +645,8 @@ export class Player {
     }
     if (on) {
       this.#maintainRadio();
-    } else if (this.radio?.kind === 'queue') {
-      this.stopRadio();
+    } else {
+      this.endAutoplay();
     }
   }
 
@@ -634,6 +673,10 @@ export class Player {
       this.queue.setShuffle(false);
       this.repeat = 'off';
       this.#persistSettings();
+      this.#origin = seed.kind === 'track' ? 'picked' : 'advanced';
+      if (this.#origin === 'picked') {
+        this.#skippedCount = 0;
+      }
       const items = started.items.map((item) => ({ ...item, radio: true }));
       this.queue.play(items, 0);
       const session: RadioSession = {
@@ -649,6 +692,9 @@ export class Player {
         session.genre = started.genre;
       }
       this.radio = session;
+      if (seed.kind !== 'queue') {
+        this.#recordRecent({ kind: 'station', seed });
+      }
       this.#resumed = null;
       this.#beginCurrent();
       this.#saved.schedule();
@@ -675,19 +721,27 @@ export class Player {
   jump(index: number): void {
     this.queue.jump(index);
     this.#resumed = null;
+    this.#origin = 'picked';
+    this.#skippedCount = 0;
     this.#beginCurrent();
     this.#declaration.schedule();
     this.#saved.schedule();
   }
 
   /**
-   * Removes the upcoming radio songs and ends the station.
+   * Removes the upcoming songs of a queue-seeded autoplay station and ends it.
    *
-   * The song that is playing keeps streaming.
+   * A station started from any seed other than `queue` is left alone: ending a
+   * listener-started station is not offered, and starting other playback or
+   * letting it run out is how it ends. The song that is playing keeps
+   * streaming.
    *
    * @returns Nothing.
    */
-  stopRadio(): void {
+  endAutoplay(): void {
+    if (this.radio?.kind !== 'queue') {
+      return;
+    }
     this.queue.removeUpcomingRadio();
     this.radio = null;
     this.radioWaiting = false;
@@ -703,13 +757,16 @@ export class Player {
   /**
    * Replaces the queue and starts playing one of its tracks.
    *
-   * Starting any other playback ends the active radio station.
+   * Starting any other playback ends the active radio station. A non-null
+   * source records what the listener chose in Recently Played; a whole-list
+   * Play or Shuffle has none because no particular song was picked.
    *
    * @param items The tracks to play, in order.
    * @param startIndex The index to start at.
+   * @param source What the listener chose, when one item was picked.
    * @returns Nothing.
    */
-  play(items: readonly QueueItem[], startIndex = 0): void {
+  play(items: readonly QueueItem[], startIndex = 0, source: RecentSource | null = null): void {
     this.#resumed = null;
     this.radio = null;
     this.radioWaiting = false;
@@ -718,7 +775,10 @@ export class Player {
     this.radioBusy = false;
     this.#radioFailedNotified = false;
     this.#autoplayFailedFor = null;
+    this.#origin = 'picked';
+    this.#skippedCount = 0;
     this.queue.play(items, startIndex);
+    this.#recordRecent(source);
     this.#beginCurrent();
     this.#saved.schedule();
   }
@@ -735,8 +795,31 @@ export class Player {
    */
   toggle(): void {
     const item = this.queue.current;
-    if (item === null || this.#loadedId !== item.id) {
+    if (item === null) {
       this.#beginCurrent();
+      return;
+    }
+    if (this.#loadedId !== item.id) {
+      this.#origin = 'picked';
+      this.#skippedCount = 0;
+      this.#beginCurrent();
+      return;
+    }
+    if (this.recovering) {
+      this.#cancelStreamRetry();
+      this.recovering = false;
+      this.#streamRetries = 0;
+      this.#clearGrowing();
+      this.#timeBase = 0;
+      this.#fastStartId = null;
+      this.#handoffTrack = null;
+      this.#streamGeneration += 1;
+      this.#resumed = { itemId: item.id, positionSecs: this.positionSecs };
+      this.#loadedId = null;
+      this.#audioElement().pause();
+      this.playing = false;
+      this.#media.syncState(false);
+      this.#persistPlayback();
       return;
     }
     const element = this.#audioElement();
@@ -758,6 +841,8 @@ export class Player {
    * @returns Nothing.
    */
   retry(): void {
+    this.#origin = 'picked';
+    this.#skippedCount = 0;
     this.#beginCurrent(true);
   }
 
@@ -771,6 +856,7 @@ export class Player {
    * @returns Nothing.
    */
   next(): void {
+    this.#origin = 'advanced';
     if (this.queue.next() === null) {
       if (this.repeat === 'all' && this.queue.items.length > 0) {
         this.queue.rewind();
@@ -815,6 +901,8 @@ export class Player {
       // The same track restarts, so a restored position must not come back.
       this.#resumed = null;
     }
+    this.#origin = 'picked';
+    this.#skippedCount = 0;
     this.#beginCurrent();
     this.#saved.schedule();
   }
@@ -829,6 +917,9 @@ export class Player {
    */
   stop(): void {
     this.#reportStopped();
+    this.#cancelStreamRetry();
+    this.recovering = false;
+    this.#streamRetries = 0;
     const element = this.#audioElement();
     element.pause();
     element.currentTime = 0;
@@ -997,6 +1088,7 @@ export class Player {
     }
     this.#reportStopped();
     if (this.repeat === 'song' && this.queue.current !== null) {
+      this.#origin = 'advanced';
       this.#beginCurrent();
       return;
     }
@@ -1117,6 +1209,7 @@ export class Player {
    * @returns Nothing.
    */
   #applyStoredPlayback(stored: StoredPlayback | null): void {
+    this.#cancelStreamRetry();
     this.#element?.pause();
     this.#acquire.clear();
     this.#media.syncState(false);
@@ -1127,6 +1220,10 @@ export class Player {
     this.#handoffTrack = null;
     this.#streamGeneration += 1;
     this.streamFailure = false;
+    this.recovering = false;
+    this.#streamRetries = 0;
+    this.#origin = 'picked';
+    this.#skippedCount = 0;
     this.playing = false;
     this.#radioGeneration += 1;
     this.#radioRequest = null;
@@ -1206,6 +1303,9 @@ export class Player {
       this.#persistPlayback();
       return;
     }
+    this.#cancelStreamRetry();
+    this.recovering = false;
+    this.#streamRetries = 0;
     let current = item;
     if (item.radio === true) {
       this.queue.reveal(this.queue.currentIndex);
@@ -1241,6 +1341,26 @@ export class Player {
     }
     this.#maintainRadio();
     this.#warmNext();
+  }
+
+  /**
+   * Records what the listener chose to play, ignoring any failure.
+   *
+   * History must never interrupt playback, so a refused or rejected record is
+   * dropped.
+   *
+   * @param source What was picked, or `null` when no particular item was.
+   * @returns Nothing.
+   */
+  #recordRecent(source: RecentSource | null): void {
+    if (source === null) {
+      return;
+    }
+    try {
+      void Promise.resolve(this.#recent(source)).catch(() => undefined);
+    } catch {
+      // History must not interrupt playback.
+    }
   }
 
   /**
@@ -1360,6 +1480,7 @@ export class Player {
         if (this.radioWaiting) {
           this.radioWaiting = false;
           if (this.queue.next() !== null) {
+            this.#origin = 'advanced';
             this.#beginCurrent();
           }
         }
@@ -1442,6 +1563,7 @@ export class Player {
         if (this.radioWaiting) {
           this.radioWaiting = false;
           if (this.queue.next() !== null) {
+            this.#origin = 'advanced';
             this.#beginCurrent();
           }
         }
@@ -1503,6 +1625,9 @@ export class Player {
     positionSecs = 0,
     growing: 'fast-start' | 'progressive' | null = null
   ): void {
+    this.#cancelStreamRetry();
+    this.#streamRetries = 0;
+    this.recovering = false;
     this.#clearGrowing();
     const element = this.#audioElement();
     const growingUrl = growing === null ? null : growingStreamUrl(item.id);
@@ -1561,7 +1686,13 @@ export class Player {
   async #resume(element: AudioLike): Promise<void> {
     try {
       await element.play();
-    } catch {
+    } catch (error) {
+      // An aborted or unsupported load is the element's own failed stream,
+      // which its error event reports; a refused autoplay still needs saying.
+      const name = error instanceof Error ? error.name : '';
+      if (name === 'AbortError' || name === 'NotSupportedError') {
+        return;
+      }
       this.#toasts.push('Playback did not start.', 'error');
     }
   }
@@ -1722,6 +1853,8 @@ export class Player {
       itemId: item.id,
       positionSecs: Math.max(0, this.#position() + offset / 1000)
     };
+    this.#cancelStreamRetry();
+    this.recovering = false;
     this.#loadedId = null;
     this.#streamGeneration += 1;
   }
@@ -1806,6 +1939,12 @@ export class Player {
       EventOf<'acquisition.updated'> | EventOf<'track.availability'> | EventOf<'queue.prefetch'>
   ): void {
     this.prefetch.apply(event);
+    if (event.type === 'track.availability' && event.data.availability === 'unavailable') {
+      const next = this.queue.items[this.queue.currentIndex + 1];
+      if (next !== undefined && next.id === event.data.trackId) {
+        this.#prewarm.refocus(next.id);
+      }
+    }
     if (this.growing !== null) {
       if (event.type === 'acquisition.updated' && event.data.targetId === this.growing.id) {
         if (event.data.percent !== undefined) {
@@ -1838,6 +1977,18 @@ export class Player {
     const element = this.#audioElement();
     const position = this.#position();
     this.positionSecs = position;
+    if (element.currentTime > 0) {
+      this.recovering = false;
+    }
+    if (position > 0) {
+      this.#skippedCount = 0;
+    }
+    if (
+      this.#streamRetries > 0 &&
+      position >= this.#streamRetryPosition + STREAM_RETRY_RECOVERY_SECS
+    ) {
+      this.#streamRetries = 0;
+    }
     if (this.growing !== null && this.growing.id === item.id) {
       this.growing.receivedSecs =
         this.#growingStream?.bufferedEnd() ??
@@ -1877,6 +2028,9 @@ export class Player {
     if (item === null || this.#loadedId === null || this.#loadedId !== item.id) {
       return;
     }
+    if (this.#streamRetryTimer !== null) {
+      return;
+    }
     if (this.growing !== null && this.growing.id === item.id) {
       if (this.growing.stored) {
         const position = this.#position();
@@ -1884,31 +2038,157 @@ export class Player {
         this.#start(item, position);
         return;
       }
-      this.#clearGrowing();
-      this.#fastStartId = null;
-      this.#timeBase = 0;
-      this.#streamGeneration += 1;
-      this.#format = 'mp3';
-      this.#retried = false;
-      this.positionSecs = 0;
-      const element = this.#audioElement();
-      element.src = streamUrl(item.id, 'mp3');
-      element.currentTime = 0;
-      void this.#resume(element);
+      this.#reloadStream(item, 0);
       return;
     }
     if (this.#format === 'raw' && !this.#retried) {
       this.#retried = true;
-      this.#format = 'mp3';
-      this.#timeBase = 0;
-      const element = this.#audioElement();
-      element.src = streamUrl(item.id, 'mp3');
-      void this.#resume(element);
+      this.#reloadStream(item, this.positionSecs);
       return;
     }
+    this.#scheduleStreamRetry(item);
+  }
+
+  /**
+   * Reloads the current track's stream as MP3, at a position.
+   *
+   * A zero position loads the ordinary transcode from the start; a later one
+   * loads the handoff stream, whose transcoded bytes start at that offset,
+   * with the time base set to match. The scrobble flag and the track's start
+   * time are left alone, so a reloaded listen is still one play.
+   *
+   * @param item The track to reload.
+   * @param positionSecs How far into the track to start, in seconds.
+   * @returns Nothing.
+   */
+  #reloadStream(item: QueueItem, positionSecs: number): void {
+    this.#clearGrowing();
+    this.#handoffTrack = null;
+    this.#fastStartId = null;
+    this.#format = 'mp3';
+    this.#streamGeneration += 1;
+    const element = this.#audioElement();
+    if (positionSecs > 0) {
+      element.src = handoffUrl(item.id, positionSecs);
+      this.#timeBase = positionSecs;
+    } else {
+      element.src = streamUrl(item.id, 'mp3');
+      this.#timeBase = 0;
+    }
+    element.currentTime = 0;
+    this.#loadedId = item.id;
+    this.positionSecs = positionSecs;
+    void this.#resume(element);
+  }
+
+  /**
+   * Schedules the next automatic retry of a failed stream, or gives up.
+   *
+   * The disc spins while a retry waits. The timer does nothing when the
+   * primary stream or the current track changed meanwhile.
+   *
+   * @param item The track whose stream failed.
+   * @returns Nothing.
+   */
+  #scheduleStreamRetry(item: QueueItem): void {
+    if (this.#streamRetries >= STREAM_RETRY_DELAYS_MS.length) {
+      this.#onStreamFailure(item);
+      return;
+    }
+    const delay = STREAM_RETRY_DELAYS_MS[this.#streamRetries];
+    this.#streamRetries += 1;
+    const position = this.positionSecs;
+    this.#streamRetryPosition = position;
+    this.recovering = true;
+    this.streamFailure = false;
     this.playing = false;
+    this.#media.syncState(false);
+    const generation = this.#streamGeneration;
+    this.#cancelStreamRetry();
+    this.#streamRetryTimer = setTimeout(() => {
+      this.#streamRetryTimer = null;
+      if (
+        generation !== this.#streamGeneration ||
+        this.queue.current?.id !== item.id ||
+        this.#loadedId !== item.id
+      ) {
+        return;
+      }
+      this.#reloadStream(item, position);
+    }, delay);
+  }
+
+  /** Cancels the pending automatic stream retry timer, when one waits. */
+  #cancelStreamRetry(): void {
+    if (this.#streamRetryTimer !== null) {
+      clearTimeout(this.#streamRetryTimer);
+      this.#streamRetryTimer = null;
+    }
+  }
+
+  /**
+   * Ends a stream that still fails after its retries.
+   *
+   * An automatically chosen song is skipped silently while a next song exists
+   * and fewer than three songs in a row were skipped; otherwise the retry disc
+   * and the one-sentence toast stay as before.
+   *
+   * @param item The track whose stream failed.
+   * @returns Nothing.
+   */
+  #onStreamFailure(item: QueueItem): void {
+    this.recovering = false;
+    this.streamFailure = false;
+    this.playing = false;
+    if (this.#shouldSkip()) {
+      this.#skippedCount += 1;
+      this.next();
+      return;
+    }
     this.streamFailure = true;
     this.#toasts.push(`Could not play ${item.title}.`, 'error');
+  }
+
+  /**
+   * Reports a failed acquisition that outlasted its automatic retries.
+   *
+   * @param message The one-sentence failure text.
+   * @param details What the server tried, shown behind a Details action.
+   * @returns Nothing.
+   */
+  #onFailed(message: string, details?: string): void {
+    if (this.#shouldSkip()) {
+      this.#skippedCount += 1;
+      this.next();
+      return;
+    }
+    this.#toasts.push(message, 'error', details);
+  }
+
+  /**
+   * Reports whether an automatically chosen song that failed may be skipped.
+   *
+   * @returns `true` when the queue moved to the song, another song can follow
+   *   it, and fewer than three songs in a row were skipped.
+   */
+  #shouldSkip(): boolean {
+    return this.#origin === 'advanced' && this.#skippedCount < MAX_AUTO_SKIPS && this.#hasNext();
+  }
+
+  /**
+   * Reports whether another song can follow the current one.
+   *
+   * @returns `true` for another queue item, Repeat All with more than one
+   *   item, or a station that is not exhausted.
+   */
+  #hasNext(): boolean {
+    if (this.queue.currentIndex < this.queue.items.length - 1) {
+      return true;
+    }
+    if (this.repeat === 'all' && this.queue.items.length > 1) {
+      return true;
+    }
+    return this.radio !== null && !this.radio.exhausted;
   }
 
   /**

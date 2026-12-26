@@ -1623,6 +1623,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/me/recently-played": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists what the caller recently chose to play
+         *     (`GET /api/v1/me/recently-played`).
+         * @description # Parameters
+         *
+         *     - `authed`: the caller.
+         *     - `state`: the shared services.
+         *     - `query`: the optional limit.
+         *
+         *     # Returns
+         *
+         *     Up to `limit` recent items, newest first, with missing, invisible and
+         *     merge-duplicate rows left out.
+         *
+         *     # Errors
+         *
+         *     Answers `internal` when a read fails.
+         */
+        get: operations["list_recent"];
+        put?: never;
+        /**
+         * Records what the caller chose to play (`POST /api/v1/me/recently-played`).
+         * @description # Parameters
+         *
+         *     - `authed`: the caller.
+         *     - `state`: the shared services.
+         *     - `body`: the kind and the id or station seed.
+         *
+         *     # Returns
+         *
+         *     `204 No Content` on success. A `track` whose album is missing records
+         *     nothing and still answers `204`.
+         *
+         *     # Errors
+         *
+         *     Answers `invalid-request` (400) for an unknown kind, a missing field, a
+         *     wrong id prefix or a queue station seed, `not-found` (404) when the item
+         *     does not exist or the playlist is not visible to the caller, and `internal`
+         *     when a read or write fails.
+         */
+        post: operations["record_recent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/me/settings": {
         parameters: {
             query?: never;
@@ -3136,17 +3190,23 @@ export interface components {
             /** @description The stations, interleaved artist and genre. */
             stations: components["schemas"]["RadioStationView"][];
         };
-        /** @description One Recommended Stations card. */
+        /** @description One station card: a Recommended Station or a station built from a seed. */
         RadioStationView: {
-            /** @description Up to four album client ids for the cover mosaic. */
+            /**
+             * @description Up to four cover client ids for the cover mosaic: albums, or the
+             *     artist or track id when no album is named.
+             */
             covers: string[];
-            /** @description The folded genre name for a genre station; `null` for an artist. */
+            /** @description The folded genre name for a genre station; `null` otherwise. */
             genre?: string | null;
-            /** @description The artist client id for an artist station; `null` for a genre. */
+            /**
+             * @description The seed's client id for a track, artist, album or playlist station;
+             *     `null` for a genre station.
+             */
             id?: string | null;
-            /** @description `artist` or `genre`. */
+            /** @description The seed kind: `track`, `artist`, `album`, `playlist` or `genre`. */
             kind: string;
-            /** @description The subtitle naming the similar or most played artists. */
+            /** @description The subtitle naming the seed's or the similar artists. */
             subtitle: string;
             /** @description The station title. */
             title: string;
@@ -3165,6 +3225,53 @@ export interface components {
             seedId?: string | null;
             /** @description The station title. */
             title: string;
+        };
+        /** @description One Recently Played card. */
+        RecentItemView: {
+            album?: components["schemas"]["AlbumSummary"] | null;
+            artist?: components["schemas"]["ArtistSummary"] | null;
+            /** @description `album`, `artist`, `playlist` or `station`. */
+            kind: string;
+            /**
+             * Format: int64
+             * @description When the caller last chose the item, in unix milliseconds.
+             */
+            playedAt: number;
+            playlist?: components["schemas"]["RecentPlaylistView"] | null;
+            station?: components["schemas"]["RadioStationView"] | null;
+        };
+        /** @description The Recently Played answer. */
+        RecentList: {
+            /** @description The recent items, newest first. */
+            items: components["schemas"]["RecentItemView"][];
+        };
+        /** @description One playlist card in Recently Played. */
+        RecentPlaylistView: {
+            /**
+             * @description Up to eight cover client ids: album ids, or track ids for tracks with
+             *     no album.
+             */
+            covers: string[];
+            /** @description The playlist's client id (`pl_...`). */
+            id: string;
+            /** @description The playlist's name. */
+            name: string;
+            /**
+             * Format: int64
+             * @description How many songs the playlist holds.
+             */
+            songCount: number;
+        };
+        /** @description The request body of `POST /api/v1/me/recently-played`. */
+        RecordRecentRequest: {
+            /** @description The item's client id for the album, artist, playlist and track kinds. */
+            id?: string | null;
+            /**
+             * @description What the caller chose: `album`, `artist`, `playlist`, `track` or
+             *     `station`.
+             */
+            kind: string;
+            seed?: components["schemas"]["RadioSeedRequest"] | null;
         };
         /** @description What one refresh request queued. */
         RefreshView: {
@@ -6338,6 +6445,87 @@ export interface operations {
             };
             /** @description The frequency or time cannot be used */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_recent: {
+        parameters: {
+            query?: {
+                /** @description Maximum items to return, clamped to 1..=100; absent returns 20 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The recent items, newest first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecentList"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    record_recent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordRecentRequest"];
+            };
+        };
+        responses: {
+            /** @description Recorded */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An invalid kind, id or station seed */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The item does not exist or the playlist may not be seen */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

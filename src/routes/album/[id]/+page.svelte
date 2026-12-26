@@ -259,7 +259,8 @@
     if (tracks.length > 0) {
       player.play(
         tracks.map((track) => queueItemOf(songOf(track))),
-        Math.max(0, index)
+        Math.max(0, index),
+        { kind: 'album', id: albumId }
       );
       player.setShuffle(shuffle);
     }

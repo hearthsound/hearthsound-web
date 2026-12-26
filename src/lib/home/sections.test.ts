@@ -36,7 +36,7 @@ describe('home sections', () => {
   it('titles every section and gives it a known item shape', () => {
     for (const section of HOME_SECTIONS) {
       expect(section.title.trim()).not.toBe('');
-      expect(['album', 'artist', 'playlist', 'song', 'station']).toContain(section.kind);
+      expect(['album', 'artist', 'playlist', 'song', 'station', 'recent']).toContain(section.kind);
     }
   });
 

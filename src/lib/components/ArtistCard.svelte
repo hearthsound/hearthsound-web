@@ -79,7 +79,7 @@
     try {
       const collection = await loadCollection(`artist:${artist.id}`);
       if (collection !== null && collection.items.length > 0) {
-        player.play(collection.items, collection.startIndex);
+        player.play(collection.items, collection.startIndex, { kind: 'artist', id: artist.id });
       }
     } catch (error) {
       toasts.push(

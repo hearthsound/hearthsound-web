@@ -101,6 +101,11 @@ export interface PlaylistLifetime {
    * absent on a playlist the caller made.
    */
   generatedBy?: string;
+  /**
+   * Up to eight distinct cover ids, in playlist order: album ids, or track ids
+   * for tracks with no album; absent on a standard response.
+   */
+  covers?: string[];
 }
 
 /** A song, as the browse endpoints and `getSong` report it. */

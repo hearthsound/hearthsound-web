@@ -131,7 +131,8 @@ describe('the Home shelf reader', () => {
       artists: [],
       songs: [],
       playlists: [],
-      stations: []
+      stations: [],
+      recent: []
     });
     expect(playlists).not.toHaveBeenCalled();
     expect(albumsBy).not.toHaveBeenCalled();

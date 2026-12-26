@@ -15,7 +15,7 @@
  */
 
 /** What one section shows. */
-export type HomeSectionKind = 'album' | 'artist' | 'playlist' | 'song' | 'station';
+export type HomeSectionKind = 'album' | 'artist' | 'playlist' | 'song' | 'station' | 'recent';
 
 /** One section of the Home page. */
 export interface HomeSection {
@@ -36,7 +36,7 @@ export const HOME_SECTIONS: readonly HomeSection[] = [
   {
     id: 'recently-played',
     title: 'Recently Played',
-    kind: 'album',
+    kind: 'recent',
     defaultOn: true,
     discovery: false
   },

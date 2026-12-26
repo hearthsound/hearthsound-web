@@ -14,11 +14,10 @@
   import { KIND_TITLES } from '#lib/library/kinds';
   import { firstPagePlaceholders } from '#lib/library/placeholders';
   import LoadFailure from '#lib/library/LoadFailure.svelte';
+  import { playPlaylist } from '#lib/library/play-playlist';
+  import { playlistCovers } from '#lib/library/playlist-covers';
   import PlaylistDialog from '#lib/library/PlaylistDialog.svelte';
-  import { loadCollection } from '#lib/library/queue-source';
   import { navigate } from '#lib/navigation';
-  import { player } from '#lib/player/player.svelte';
-  import { coverArtUrl } from '#lib/player/stream';
   import { getShellNavigation } from '#lib/shell-navigation';
   import { events } from '#lib/stores/events.svelte';
   import { libraryCounts } from '#lib/stores/library-counts.svelte';
@@ -35,7 +34,6 @@
   const title = KIND_TITLES.playlists;
 
   let playlists = $state<Playlist[]>([]);
-  let playlistCovers = $state<Record<string, string[]>>({});
   let loading = $state(true);
   let failure = $state<string | null>(null);
   let creating = $state(false);
@@ -53,32 +51,12 @@
     });
   });
 
-  /** Reads the playlists and the covers their cards show. */
+  /** Reads the playlists and their cover grids. */
   async function load(): Promise<void> {
     loading = true;
     failure = null;
-    playlistCovers = {};
     try {
-      const answer = await libraryApi.playlists();
-      playlists = answer;
-      const covers = await Promise.all(
-        answer.map(async (playlist) => {
-          try {
-            const full = await libraryApi.playlist(playlist.id);
-            const entries = full?.entry ?? [];
-            const ids = entries
-              .map((entry) => entry.coverArt)
-              .filter((id): id is string => id !== undefined && id !== '');
-            return [playlist.id, ids.slice(0, 4).map((id) => coverArtUrl(id, 300))] as const;
-          } catch {
-            return [
-              playlist.id,
-              playlist.coverArt === undefined ? [] : [coverArtUrl(playlist.coverArt, 300)]
-            ] as const;
-          }
-        })
-      );
-      playlistCovers = Object.fromEntries(covers);
+      playlists = await libraryApi.playlists();
     } catch (error) {
       failure = error instanceof Error ? error.message : 'The list could not be read.';
     } finally {
@@ -94,24 +72,6 @@
   async function openPlaylist(playlist: Playlist): Promise<void> {
     creating = false;
     await navigate(`/playlist/${playlist.id}`);
-  }
-
-  /**
-   * Queues one of the playlist cards.
-   *
-   * @param playlist The playlist to play.
-   */
-  async function playPlaylist(playlist: Playlist): Promise<void> {
-    try {
-      const collection = await loadCollection(`playlist:${playlist.id}`);
-      if (collection === null || collection.items.length === 0) {
-        return;
-      }
-      player.play(collection.items, collection.startIndex);
-    } catch {
-      // A cover read failure must not take the view down; the card simply
-      // does not play.
-    }
   }
 </script>
 
@@ -157,8 +117,8 @@
         name={playlist.name}
         songs={playlist.songCount ?? 0}
         href={`/playlist/${playlist.id}`}
-        covers={playlistCovers[playlist.id] ?? []}
-        onplay={() => void playPlaylist(playlist)}
+        covers={playlistCovers(playlist, 300)}
+        onplay={() => void playPlaylist(playlist.id)}
       />
     {/each}
   </div>

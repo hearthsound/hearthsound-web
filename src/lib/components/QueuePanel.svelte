@@ -1,12 +1,12 @@
 <!--
   The queue panel of the now-playing view (p19-r1, p19b).
 
-  A pinned bar at the top holds the Autoplay switch and, while a user-started
-  station is active, Stop Radio. Below it, one row per visible queued track:
-  the played rows dim, the playing row marks itself current and shows the
-  equaliser, and an upcoming row carries the k10 pill of what the scheduler is
-  doing with it. A press anywhere in a row makes it current, on the text and
-  the artwork alike (row-click).
+  A pinned bar at the top holds the Autoplay switch while no station plays or
+  Autoplay is continuing a queue; a station started from a seed shows no bar.
+  Below it, one row per visible queued track: the played rows dim, the playing
+  row marks itself current and shows the equaliser, and an upcoming row carries
+  the k10 pill of what the scheduler is doing with it. A press anywhere in a row
+  makes it current, on the text and the artwork alike (row-click).
 
   Future radio songs stay hidden until they play, so the list shows the played
   and revealed ones; a radio station gets its heading above its first visible
@@ -22,7 +22,6 @@
   import { prewarmer } from '#lib/player/prewarm';
   import { availability } from '#lib/stores/availability.svelte';
   import type { QueueItem } from '#lib/player/queue.svelte';
-  import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import Pill from '#lib/ui/Pill.svelte';
   import Skeleton from '#lib/ui/Skeleton.svelte';
@@ -120,20 +119,19 @@
 </script>
 
 <div class="hs-now-playing__panel">
-  <div class="hs-now-playing__queue-bar">
-    <Switch
-      label="Autoplay"
-      checked={player.autoplay}
-      describedby={autoplayNoteId}
-      onchange={(on) => void player.setAutoplay(on)}
-    />
-    <span id={autoplayNoteId} class="hs-visually-hidden">
-      When the queue ends, keep playing songs like the ones you played.
-    </span>
-    {#if player.radio !== null && player.radio.kind !== 'queue'}
-      <Button variant="flat" onclick={() => player.stopRadio()}>Stop Radio</Button>
-    {/if}
-  </div>
+  {#if player.radio === null || player.radio.kind === 'queue'}
+    <div class="hs-now-playing__queue-bar">
+      <Switch
+        label="Autoplay"
+        checked={player.autoplay}
+        describedby={autoplayNoteId}
+        onchange={(on) => void player.setAutoplay(on)}
+      />
+      <span id={autoplayNoteId} class="hs-visually-hidden">
+        When the queue ends, keep playing songs like the ones you played.
+      </span>
+    </div>
+  {/if}
 
   <ul class="hs-track-list">
     {#each visible as { item, index } (index)}

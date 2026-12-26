@@ -129,7 +129,7 @@
     if (collection === null || collection.items.length === 0) {
       return;
     }
-    player.play(collection.items, collection.startIndex);
+    player.play(collection.items, collection.startIndex, { kind: 'track', id: track.trackId });
   }
 
   /**

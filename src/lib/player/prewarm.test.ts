@@ -110,6 +110,21 @@ describe('prewarmer', () => {
     expect(api.requests).toEqual([]);
   });
 
+  it('names a track again at once when asked to refocus it', () => {
+    const api = new Recorder();
+    const prewarmer = new Prewarmer(api, () => now);
+    prewarmer.focus('tr_1');
+    prewarmer.focus('tr_1');
+    expect(api.requests).toEqual([{ ids: ['tr_1'], scope: 'focus' }]);
+
+    prewarmer.refocus('tr_1');
+
+    expect(api.requests).toEqual([
+      { ids: ['tr_1'], scope: 'focus' },
+      { ids: ['tr_1'], scope: 'focus' }
+    ]);
+  });
+
   it('stops asking a server that refuses', async () => {
     const api = new Recorder();
     api.refusal = new SubsonicError({ code: 50, message: 'not allowed' });

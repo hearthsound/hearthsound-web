@@ -81,7 +81,11 @@
     if (collection === null || collection.items.length === 0) {
       return;
     }
-    player.play(collection.items, collection.startIndex);
+    player.play(
+      collection.items,
+      collection.startIndex,
+      from === undefined ? null : { kind: 'track', id: from }
+    );
   }
 </script>
 

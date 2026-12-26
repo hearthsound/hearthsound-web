@@ -8,8 +8,12 @@
  * availability of the track - or of the id the acquisition targeted - ends the
  * wait with the id to play.
  *
- * A failure ends the flow where it is: the caller decides whether to start
- * something else, and the queue does not skip a track the user never heard. A
+ * A temporary failure - the backend being unavailable, a timeout, a search
+ * whose candidates all failed or failed verification - is retried here a short
+ * while later without user action. A reason that another search would answer
+ * the same way fails at once. A failure that outlasts the retries ends the flow
+ * where it is: the player decides whether to skip an automatically chosen song
+ * or to keep it with Retry, and the toast and pill stay as they were. A
  * request the server parked for want of an acquisition source keeps waiting
  * instead, with the cause the server named (UR1): nothing failed, so nothing is
  * reported to the caller.
@@ -94,6 +98,35 @@ function reasonOf(error: unknown): FailureReason | null {
   return 'backend-unavailable';
 }
 
+/** The delays between automatic retries for an unavailable backend, in milliseconds. */
+const RETRY_BACKEND_DELAYS_MS = [500, 2000] as const;
+
+/** The delay of the one automatic retry for a failure a second search may fix. */
+const RETRY_ONCE_DELAYS_MS = [500] as const;
+
+/** Failure reasons worth one more search after a short wait. */
+const RETRY_ONCE: Partial<Record<FailureReason, true>> = {
+  timeout: true,
+  'all-candidates-failed': true,
+  'verification-failed': true
+};
+
+/**
+ * Returns the delays of the automatic retries a failure reason earns.
+ *
+ * `no-candidates` and `no-acceptable-quality` earn none: the same search gives
+ * the same answer.
+ *
+ * @param reason The failure reason, or `null` when the server named none.
+ * @returns The delays in milliseconds, in order; empty for no retry.
+ */
+function retryDelays(reason: FailureReason | null): readonly number[] {
+  if (reason === null || reason === 'backend-unavailable') {
+    return RETRY_BACKEND_DELAYS_MS;
+  }
+  return RETRY_ONCE[reason] === true ? RETRY_ONCE_DELAYS_MS : [];
+}
+
 /** The acquisition flow of the current track. */
 export class AcquireFlow {
   /** Where the flow is. */
@@ -121,6 +154,12 @@ export class AcquireFlow {
    * the user no longer asks, so it is dropped instead of replacing the state.
    */
   #generation = 0;
+
+  /** How many automatic retries the current request has scheduled. */
+  #attempts = 0;
+
+  /** The timer of a scheduled automatic retry, or `null` when none waits. */
+  #retryTimer: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * Builds a flow.
@@ -187,6 +226,20 @@ export class AcquireFlow {
    * @returns Nothing.
    */
   async request(id: string, retry = false): Promise<void> {
+    this.#attempts = 0;
+    await this.#ask(id, retry);
+  }
+
+  /**
+   * Asks the server for a track and follows the answer, keeping the retry
+   * attempt count.
+   *
+   * @param id The id the user asked to play.
+   * @param retry Whether the request ignores the track's cooldown.
+   * @returns Nothing.
+   */
+  async #ask(id: string, retry: boolean): Promise<void> {
+    this.#cancelRetry();
     const generation = ++this.#generation;
     this.#tracked = null;
     this.status = {
@@ -382,6 +435,8 @@ export class AcquireFlow {
    * @returns Nothing.
    */
   clear(): void {
+    this.#cancelRetry();
+    this.#attempts = 0;
     this.#generation += 1;
     this.status = { kind: 'idle' };
     this.#tracked = null;
@@ -413,6 +468,8 @@ export class AcquireFlow {
    * @returns Nothing.
    */
   detach(): void {
+    this.#cancelRetry();
+    this.#attempts = 0;
     this.#generation += 1;
     this.status = { kind: 'idle' };
   }
@@ -425,6 +482,7 @@ export class AcquireFlow {
    * @returns Nothing.
    */
   #ready(requestedId: string, mode: AcquireMode): void {
+    this.#cancelRetry();
     if (mode === 'stored') {
       this.#tracked = null;
     }
@@ -445,6 +503,12 @@ export class AcquireFlow {
    * @returns Nothing.
    */
   #fail(requestedId: string, reason: FailureReason | null, detail?: string): void {
+    if (this.#retryTimer !== null) {
+      return;
+    }
+    if (this.#scheduleRetry(requestedId, reason)) {
+      return;
+    }
     if (this.#tracked?.trackId === requestedId) {
       this.#tracked = null;
     }
@@ -456,6 +520,56 @@ export class AcquireFlow {
       } else {
         this.#onFailed(label, detail);
       }
+    }
+  }
+
+  /**
+   * Schedules the next automatic retry of a temporary failure, when one is due.
+   *
+   * The status stays waiting as searching while the timer runs, so the pill
+   * keeps saying that sources are being searched and no failure is shown.
+   *
+   * @param requestedId The id the user asked to play.
+   * @param reason Why the attempt failed.
+   * @returns `true` when a retry was scheduled, `false` when none is left.
+   */
+  #scheduleRetry(requestedId: string, reason: FailureReason | null): boolean {
+    const delays = retryDelays(reason);
+    if (this.#attempts >= delays.length) {
+      return false;
+    }
+    const delay = delays[this.#attempts];
+    this.#attempts += 1;
+    this.#tracked = null;
+    this.status = {
+      kind: 'waiting',
+      requestedId,
+      acquisitionId: null,
+      state: 'searching',
+      percent: null,
+      awaitingSource: false,
+      parkReason: null
+    };
+    const generation = this.#generation;
+    this.#retryTimer = setTimeout(() => {
+      this.#retryTimer = null;
+      if (
+        generation !== this.#generation ||
+        this.status.kind !== 'waiting' ||
+        this.status.requestedId !== requestedId
+      ) {
+        return;
+      }
+      void this.#ask(requestedId, true);
+    }, delay);
+    return true;
+  }
+
+  /** Cancels the pending automatic retry timer, when one waits. */
+  #cancelRetry(): void {
+    if (this.#retryTimer !== null) {
+      clearTimeout(this.#retryTimer);
+      this.#retryTimer = null;
     }
   }
 }

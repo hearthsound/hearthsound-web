@@ -67,8 +67,8 @@
       const result = await writeAutoplay(value);
       if (result.ok) {
         player.applyAutoplay(value);
-        if (!value && player.radio?.kind === 'queue') {
-          player.stopRadio();
+        if (!value) {
+          player.endAutoplay();
         }
       } else {
         autoplay = previous;

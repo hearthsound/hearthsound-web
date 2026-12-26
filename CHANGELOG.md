@@ -5,6 +5,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] - 2026-12-26
+
+Recently Played shows what you chose to play, playlists draw a four-cover grid everywhere, and a skipped look-ahead no longer blocks playback.
+
+### Added
+
+- Recently Played on Home lists the albums, artists, playlists and stations you chose to play, newest first; stations keep their radio badge and a station or playlist never adds its songs' albums.
+- Playlist cards show a four-cover grid on Home, the generated and library full lists, Add to Playlist and playlist pages.
+
+### Changed
+
+- The queue heading keeps a long station title on one line with an ellipsis, and the Autoplay switch appears only for normal queues and queue Autoplay; Stop Radio is gone.
+- A failed look-ahead no longer blocks a play: a song that fails for a temporary reason retries automatically, a failed stream reloads at its position with one scrobble, and a song the queue moved to is skipped silently after its retries while a picked song stays with Retry.
+
 ## [0.9.0] - 2026-12-25
 
 Start a radio station from any song, artist, album or playlist, or let autoplay keep playing when a queue ends.

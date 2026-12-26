@@ -141,7 +141,10 @@
   function playSong(song: Song): void {
     const index = songs.findIndex((row) => row.id === song.id);
     if (songs.length > 0) {
-      player.play(songs.map(queueItemOf), Math.max(0, index));
+      player.play(songs.map(queueItemOf), Math.max(0, index), {
+        kind: 'track',
+        id: song.id
+      });
     }
   }
 </script>

@@ -45,7 +45,7 @@
       player.failureReason,
       player.streamFailure,
       hasAcquisitionSource(session.systemInfo),
-      player.radioWaiting
+      player.radioWaiting || player.recovering
     )
   );
   const disc = $derived(playDisc(fetchState, player.playing));

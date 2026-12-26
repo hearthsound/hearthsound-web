@@ -27,21 +27,24 @@
   import AlbumCard from '#lib/components/AlbumCard.svelte';
   import { albumLabels } from '#lib/library/editions';
   import ArtistCard from '#lib/components/ArtistCard.svelte';
+  import RecentCard from '#lib/components/RecentCard.svelte';
   import SongRow from '#lib/components/SongRow.svelte';
   import StationCard from '#lib/components/StationCard.svelte';
+  import { playPlaylist } from '#lib/library/play-playlist';
+  import { playlistCovers } from '#lib/library/playlist-covers';
   import { loadCollection } from '#lib/library/queue-source';
   import { canUpload } from '#lib/nav';
   import { navContext } from '#lib/nav-context';
   import { navigate } from '#lib/navigation';
   import { player } from '#lib/player/player.svelte';
-  import { coverArtUrl } from '#lib/player/stream';
   import { queueItemOf } from '#lib/player/tracks';
+  import { recentAlbumLabels } from '#lib/recent/album-labels';
+  import { recentKey } from '#lib/recent/api';
   import { getShellNavigation } from '#lib/shell-navigation';
   import { events } from '#lib/stores/events.svelte';
   import { session } from '#lib/stores/session.svelte';
   import { toasts } from '#lib/stores/toasts.svelte';
   import type { Song } from '#lib/library/song';
-  import type { Playlist } from '#lib/subsonic/types';
   import Button from '#lib/ui/Button.svelte';
   import PageHeader from '#lib/ui/PageHeader.svelte';
   import PlaylistCard from '#lib/ui/PlaylistCard.svelte';
@@ -120,6 +123,9 @@
     if (section.kind === 'station') {
       return content.stations.length === 0;
     }
+    if (section.kind === 'recent') {
+      return content.recent.length === 0;
+    }
     return content.albums.length === 0;
   }
 
@@ -134,19 +140,6 @@
    */
   function shelfTitle(section: HomeSection): string {
     return contents[section.id]?.title ?? section.title;
-  }
-
-  /**
-   * Names the cover a generated playlist's card draws.
-   *
-   * The playlist list carries the cover id the server answers `getCoverArt`
-   * with, so a shelf of twenty playlists asks for no extra reads.
-   *
-   * @param playlist The playlist to cover.
-   * @returns The one cover URL, or an empty list for the placeholder tile.
-   */
-  function playlistCovers(playlist: Playlist): string[] {
-    return playlist.coverArt === undefined ? [] : [coverArtUrl(playlist.coverArt, 300)];
   }
 
   /**
@@ -317,7 +310,7 @@
       try {
         const collection = await loadCollection('liked', song.id);
         if (collection !== null && collection.items.length > 0) {
-          player.play(collection.items, collection.startIndex);
+          player.play(collection.items, collection.startIndex, { kind: 'track', id: song.id });
         }
       } catch (error) {
         toasts.push(
@@ -331,7 +324,7 @@
     }
     const songs = contents[section.id]?.songs ?? [];
     const index = songs.findIndex((entry) => entry.id === song.id);
-    player.play(songs.map(queueItemOf), index < 0 ? 0 : index);
+    player.play(songs.map(queueItemOf), index < 0 ? 0 : index, { kind: 'track', id: song.id });
   }
 </script>
 
@@ -450,7 +443,22 @@
               name={playlist.name}
               songs={playlist.songCount ?? 0}
               href={`/playlist/${playlist.id}`}
-              covers={playlistCovers(playlist)}
+              covers={playlistCovers(playlist, 300)}
+              onplay={() => void playPlaylist(playlist.id)}
+            />
+          {/each}
+        </Shelf>
+      {:else if section.kind === 'recent'}
+        {@const recent = contents[section.id]?.recent ?? []}
+        {@const recentLabels = recentAlbumLabels(recent)}
+        <Shelf title={shelfTitle(section)} href={`/home/${section.id}`}>
+          {#each recent as item (recentKey(item))}
+            <RecentCard
+              {item}
+              albumTitle={item.album == null ? undefined : recentLabels.titles.get(item.album.id)}
+              albumSubtitle={item.album == null
+                ? undefined
+                : recentLabels.subtitles.get(item.album.id)}
             />
           {/each}
         </Shelf>

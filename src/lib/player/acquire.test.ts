@@ -2,7 +2,7 @@
  * Tests for the acquisition flow: the labels the user sees and the play the
  * flow starts, fed with the events a server would publish.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mock } from 'vitest';
 
 import { acquisitionEvent, availabilityEvent } from '#lib/testing/event-stream';
@@ -41,6 +41,14 @@ function rig(): Rig {
 }
 
 describe('acquisition flow', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('searches, downloads and starts the track it acquired', async () => {
     const { flow, vendor, ready, failed } = rig();
     vendor.acquisitions = [
@@ -253,12 +261,18 @@ describe('acquisition flow', () => {
     expect(failed).not.toHaveBeenCalled();
   });
 
-  it('reports an unreachable server as an unreachable download service', async () => {
+  it('reports an unreachable server after retrying it twice', async () => {
     const { flow, vendor, failed } = rig();
     vendor.failure = new Error('unreachable');
 
     await flow.request('tr_1');
 
+    expect(flow.label).toBe('Searching sources');
+    expect(failed).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(vendor.acquireRequests).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(vendor.acquireRequests).toHaveLength(3);
     expect(flow.label).toBe('Could not get this song: the download service is unreachable.');
     expect(failed).toHaveBeenCalledTimes(1);
   });
@@ -569,5 +583,125 @@ describe('acquisition flow', () => {
     await request;
 
     expect(abandoned).toHaveBeenCalledWith('ac_1', 'tr_a');
+  });
+
+  it.each([
+    ['backend-unavailable', [500, 2000]],
+    [null, [500, 2000]],
+    ['timeout', [500]],
+    ['all-candidates-failed', [500]],
+    ['verification-failed', [500]],
+    ['no-candidates', []],
+    ['no-acceptable-quality', []],
+    ['quota-exceeded', []],
+    ['permission-denied', []]
+  ] as const)('retries a %s failure at its scheduled delays', async (reason, delays) => {
+    const { flow, vendor, failed } = rig();
+    vendor.acquisitions = [{ id: 'ac_1', targetId: 'tr_9', state: 'searching', priority: 'play' }];
+    await flow.request('tr_9');
+
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      flow.apply(
+        acquisitionEvent({
+          acquisitionId: 'ac_1',
+          targetId: 'tr_9',
+          state: 'failed',
+          priority: 'play',
+          ...(reason === null ? {} : { failureReason: reason })
+        })
+      );
+      const delay = delays[attempt];
+      if (delay === undefined) {
+        break;
+      }
+      expect(failed).not.toHaveBeenCalled();
+      expect(flow.label).toBe('Searching sources');
+      await vi.advanceTimersByTimeAsync(delay - 1);
+      expect(vendor.acquireRequests).toHaveLength(attempt + 1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(vendor.acquireRequests).toHaveLength(attempt + 2);
+      expect(vendor.acquireRequests[attempt + 1]).toEqual({
+        ids: ['tr_9'],
+        priority: 'play',
+        retry: true
+      });
+    }
+
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(flow.status.kind).toBe('failed');
+  });
+
+  it('plays a stored event once during a retry wait and cancels the timer', async () => {
+    const { flow, vendor, ready, failed } = rig();
+    await flow.request('tr_9');
+    flow.apply(
+      acquisitionEvent({
+        acquisitionId: 'ac_1',
+        targetId: 'tr_9',
+        state: 'failed',
+        priority: 'play',
+        failureReason: 'backend-unavailable'
+      })
+    );
+    expect(flow.label).toBe('Searching sources');
+
+    flow.apply(availabilityEvent('tr_9', 'local'));
+
+    expect(flow.label).toBe('Ready');
+    expect(ready).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(vendor.acquireRequests).toHaveLength(1);
+    expect(ready).toHaveBeenCalledOnce();
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('ignores failures while a retry waits', async () => {
+    const { flow, vendor, failed } = rig();
+    await flow.request('tr_9');
+    flow.apply(
+      acquisitionEvent({
+        acquisitionId: 'ac_1',
+        targetId: 'tr_9',
+        state: 'failed',
+        priority: 'play',
+        failureReason: 'backend-unavailable'
+      })
+    );
+    flow.apply(
+      acquisitionEvent({
+        acquisitionId: 'ac_1',
+        targetId: 'tr_9',
+        state: 'failed',
+        priority: 'play',
+        failureReason: 'backend-unavailable'
+      })
+    );
+    expect(flow.label).toBe('Searching sources');
+
+    await vi.advanceTimersByTimeAsync(6000);
+
+    expect(vendor.acquireRequests).toHaveLength(2);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it('cancels a waiting retry when the listener leaves the song', async () => {
+    const { flow, vendor, failed } = rig();
+    await flow.request('tr_9');
+    flow.apply(
+      acquisitionEvent({
+        acquisitionId: 'ac_1',
+        targetId: 'tr_9',
+        state: 'failed',
+        priority: 'play',
+        failureReason: 'backend-unavailable'
+      })
+    );
+
+    flow.leave();
+    await vi.advanceTimersByTimeAsync(3000);
+
+    expect(vendor.acquireRequests).toHaveLength(1);
+    expect(failed).not.toHaveBeenCalled();
+    expect(flow.label).toBeNull();
   });
 });

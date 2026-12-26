@@ -35,7 +35,7 @@ afterEach(() => {
 });
 
 describe('the queue panel', () => {
-  it('renders the pinned queue bar first with Autoplay and Stop Radio only during a user station', async () => {
+  it('shows the pinned Autoplay bar only when no station plays or Autoplay continues a queue', async () => {
     player.queue.restore([item('a'), item('b')], 0, null);
     const rendered = render(QueuePanel);
 
@@ -59,14 +59,18 @@ describe('the queue panel', () => {
     await waitFor(() => expect(screen.getByRole('switch', { name: 'Autoplay' })).toBeTruthy());
     expect(screen.queryByRole('button', { name: 'Stop Radio' })).toBeNull();
 
-    player.radio = {
-      id: 'rs_1',
-      kind: 'artist',
-      title: 'Artist Radio',
-      seedId: 'ar_1',
-      exhausted: false
-    };
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Stop Radio' })).toBeTruthy());
+    for (const kind of ['artist', 'genre', 'track', 'album', 'playlist'] as const) {
+      player.radio = {
+        id: `rs_${kind}`,
+        kind,
+        title: `${kind} Radio`,
+        ...(kind === 'genre' ? { genre: 'rock' } : { seedId: 'al_1' }),
+        exhausted: false
+      };
+      await waitFor(() => expect(screen.queryByRole('switch', { name: 'Autoplay' })).toBeNull());
+      expect(document.querySelector('.hs-now-playing__queue-bar')).toBeNull();
+      expect(screen.queryByRole('button', { name: 'Stop Radio' })).toBeNull();
+    }
   });
 
   it('starts a row with player.jump', async () => {

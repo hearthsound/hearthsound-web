@@ -9,6 +9,10 @@
  * away from remote songs, autoplay at the end of a long queue and the phone
  * layout.
  */
+import { execFileSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import path from 'node:path';
+
 import { expect, test } from '@playwright/test';
 import type { BrowserContext, Page } from '@playwright/test';
 
@@ -21,6 +25,7 @@ import {
   HELLO_SLUG,
   SCROBBLE_FIXTURE,
   SCROBBLE_SLUG,
+  api,
   createPlaylist,
   createProvider,
   csrfToken,
@@ -190,10 +195,72 @@ async function saveQueue(context: BrowserContext, ids: readonly string[]): Promi
   expect(response.ok()).toBe(true);
 }
 
+/** Writes one short FLAC with an embedded cover into a scanned folder. */
+function probeTrack(directory: string, title: string, album: string, frequency: number): void {
+  mkdirSync(directory, { recursive: true });
+  const stem = title.replaceAll(' ', '-');
+  const cover = path.join(directory, `${stem}.png`);
+  const file = path.join(directory, `${stem}.flac`);
+  execFileSync(
+    'ffmpeg',
+    [
+      '-loglevel',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      'color=c=red:s=64x64:d=1',
+      '-frames:v',
+      '1',
+      cover
+    ],
+    { stdio: 'pipe' }
+  );
+  execFileSync(
+    'ffmpeg',
+    [
+      '-loglevel',
+      'error',
+      '-y',
+      '-f',
+      'lavfi',
+      '-i',
+      `sine=frequency=${frequency}:duration=2`,
+      '-i',
+      cover,
+      '-map',
+      '0:a',
+      '-map',
+      '1',
+      '-c:a',
+      'flac',
+      '-c:v',
+      'png',
+      '-disposition:v',
+      'attached_pic',
+      '-metadata',
+      `title=${title}`,
+      '-metadata',
+      'artist=Recent Artist',
+      '-metadata',
+      `album=${album}`,
+      '-metadata',
+      'track=1',
+      file
+    ],
+    { stdio: 'pipe' }
+  );
+}
+
 /** Switches the now-playing right panel to the queue when lyrics opened first. */
 async function showQueue(page: Page): Promise<void> {
   const view = page.locator('.hs-now-playing');
   const queueTab = view.locator('.hs-now-playing__switch').getByText('Queue', { exact: true });
+  // The Lyrics | Queue switch appears once the current song's lyrics are known
+  // to be loading or loaded; wait for that read so a late answer cannot replace
+  // the queue under a test.
+  await queueTab.waitFor({ state: 'visible', timeout: 2000 }).catch(() => undefined);
   if ((await queueTab.count()) > 0) {
     await queueTab.click();
   }
@@ -224,12 +291,12 @@ test('Home shows Recommended Stations, starts and pauses a station, and the acco
   const view = page.locator('.hs-now-playing');
   await expect(view.locator('.hs-now-playing__queue-heading h3')).toContainText('Rock Radio');
   await expect(view.locator('.hs-now-playing__context')).toContainText('Rock Radio');
-  await expect(
-    view.locator('.hs-now-playing__queue-bar').getByRole('switch', { name: 'Autoplay' })
-  ).toBeVisible();
-  await view.getByRole('button', { name: 'Stop Radio', exact: true }).click();
-  await expect(view.locator('.hs-now-playing__queue-heading')).toHaveCount(0);
-  await view.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(view.locator('.hs-now-playing__queue-bar')).toHaveCount(0);
+  await expect(view.getByRole('button', { name: 'Stop Radio' })).toHaveCount(0);
+
+  await openTestAlbum(page);
+  await page.getByRole('button', { name: /^Play Test Album/ }).click();
+  await page.goto(`${state().baseUrl}/`);
   await expect(stations.getByRole('button', { name: 'Start Rock Radio' })).toBeVisible();
 
   await page.goto(`${state().baseUrl}/account`);
@@ -262,14 +329,23 @@ test('other song menus and the Recommended Stations full list start radios', asy
   const view = page.locator('.hs-now-playing');
   await view.getByRole('button', { name: 'Pause', exact: true }).click();
   await expect(view.locator('.hs-now-playing__context')).toContainText('Test Song 2 Radio');
-  await view.getByRole('button', { name: 'Stop Radio', exact: true }).click();
 
+  await openTestAlbum(page);
+  await page.getByRole('button', { name: /^Play Test Album/ }).click();
+
+  await page.goto(`${state().baseUrl}/library/songs`);
+  await songRow.hover();
+  await songRow.getByRole('button', { name: 'More Actions' }).click();
+  await page.getByRole('menuitem', { name: 'Start Radio', exact: true }).click();
+  await expect(page.locator('.player-bar .hs-player__title')).toHaveText('Test Song 2');
+  await openNowPlaying(page);
+  await showQueue(page);
   await view.getByRole('button', { name: 'More Actions', exact: true }).click();
   await page.getByRole('menuitem', { name: 'Start Radio', exact: true }).click();
   await expect(view.locator('.hs-now-playing__context')).toContainText('Test Song 2 Radio');
-  await view.getByRole('button', { name: 'Stop Radio', exact: true }).click();
-  await view.getByRole('button', { name: 'Close', exact: true }).click();
 
+  await openTestAlbum(page);
+  await page.getByRole('button', { name: /^Play Test Album/ }).click();
   await page.goto(`${state().baseUrl}/home/recommended-stations`);
   await expect(
     page.getByRole('heading', { name: 'Recommended Stations', exact: true })
@@ -290,7 +366,8 @@ test('other song menus and the Recommended Stations full list start radios', asy
   await expect(view.locator('.hs-now-playing__queue-heading h3')).toContainText(
     'Test Artist Radio'
   );
-  await view.getByRole('button', { name: 'Stop Radio', exact: true }).click();
+  await openTestAlbum(page);
+  await page.getByRole('button', { name: /^Play Test Album/ }).click();
 });
 
 test('a song menu starts a track station and the queue follows the radio rules', async ({
@@ -343,10 +420,11 @@ test('a song menu starts a track station and the queue follows the radio rules',
   await view.getByRole('button', { name: 'Repeat Song', exact: true }).click();
   await expect(view.getByRole('button', { name: 'Repeat Off', exact: true })).toBeVisible();
 
-  await view.getByRole('button', { name: 'Stop Radio', exact: true }).click();
-  await expect(view.getByRole('button', { name: 'Stop Radio', exact: true })).toHaveCount(0);
+  await openTestAlbum(page);
+  await page.getByRole('button', { name: /^Play Test Album/ }).click();
+  await openNowPlaying(page);
+  await showQueue(page);
   await expect(view.locator('.hs-now-playing__queue-heading')).toHaveCount(0);
-  await expect(rows).toHaveCount(1);
 });
 
 test('the album, artist and playlist heroes start their radios', async ({ page, context }) => {
@@ -457,7 +535,8 @@ test('skipping far ahead abandons the skipped remote acquisitions and keeps the 
   await expect(view.locator('.hs-now-playing__artist')).toHaveText(RADIO_ARTIST);
   await expect(view.getByText('Failed', { exact: true })).toHaveCount(0);
 
-  await view.getByRole('button', { name: 'Stop Radio', exact: true }).click();
+  await openTestAlbum(page);
+  await page.getByRole('button', { name: /^Play Test Album/ }).click();
   await patchProvider(context, ACQUISITION_SLUG, { serverConfig: candidateConfig() });
   await patchProvider(context, SCROBBLE_SLUG, { serverConfig: state().scrobbleConfig });
   await setLayer(context, 'catalog', [CATALOG_SLUG, HELLO_SLUG]);
@@ -499,12 +578,14 @@ test('autoplay continues after a long queue and the queue bar stays pinned while
   await setLayer(context, 'catalog', [RADIO_SKIP_SLUG, HELLO_SLUG]);
   await setLayer(context, 'discovery', [SCROBBLE_SLUG]);
 
-  const locals = (await searchSongs(context, 'Test Song')).filter(
-    (song) =>
-      typeof song.title === 'string' &&
-      song.title.startsWith('Test Song') &&
-      (song.availability === 'local' || song.availability === 'cached')
-  );
+  const locals = (await searchSongs(context, 'Test Song'))
+    .filter(
+      (song) =>
+        typeof song.title === 'string' &&
+        song.title.startsWith('Test Song') &&
+        (song.availability === 'local' || song.availability === 'cached')
+    )
+    .sort((left, right) => (left.title ?? '').localeCompare(right.title ?? ''));
   if (locals.length === 0) {
     throw new Error('the library holds no local tracks for a long queue');
   }
@@ -589,15 +670,11 @@ test('at phone width a station starts from Home and the queue bar stays usable',
   const view = page.locator('.hs-now-playing');
   await expect(view).toBeVisible();
   await showQueue(page);
-  await expect(view.locator('.hs-now-playing__queue-bar')).toBeVisible();
-  await expect(
-    view.locator('.hs-now-playing__queue-bar').getByRole('switch', { name: 'Autoplay' })
-  ).toBeVisible();
-  await expect(view.getByRole('button', { name: 'Stop Radio', exact: true })).toBeVisible();
+  await expect(view.locator('.hs-now-playing__queue-bar')).toHaveCount(0);
+  await expect(view.getByRole('button', { name: 'Stop Radio' })).toHaveCount(0);
   await expect(view.locator('.hs-now-playing__queue-heading h3')).toContainText(
     'Test Artist Radio'
   );
-  await view.getByRole('button', { name: 'Stop Radio', exact: true }).click();
   await view.getByRole('button', { name: 'Close', exact: true }).click();
 
   await page.goto(`${state().baseUrl}/library/albums`);
@@ -605,7 +682,93 @@ test('at phone width a station starts from Home and the queue bar stays usable',
     .getByRole('link', { name: /^Test Album/ })
     .first()
     .click();
+  await page.getByRole('button', { name: /^Play Test Album/ }).click();
   await page.getByRole('button', { name: 'Start Radio', exact: true }).click();
   await page.locator('.player-mini .hs-player__now-playing').click();
   await expect(view.locator('.hs-now-playing__context')).toContainText('Test Album Radio');
+});
+
+test('Recently Played shows a station without its album, and a four-album playlist draws four covers', async ({
+  page,
+  context
+}) => {
+  test.setTimeout(180_000);
+  await prepare(page, context);
+  for (const number of [1, 2, 3, 4]) {
+    probeTrack(
+      path.join(state().musicDir, 'Recent Artist', `Grid Album ${number}`),
+      `Grid Song ${number}`,
+      `Grid Album ${number}`,
+      320 + number * 20
+    );
+  }
+  const folders = (await (await api(context, 'GET', '/api/v1/admin/folders')).json()) as {
+    folders: { id: string; path: string }[];
+  };
+  const folder = folders.folders.find((entry) => entry.path === state().musicDir);
+  expect(folder).toBeDefined();
+  if (folder === undefined) {
+    return;
+  }
+  await api(context, 'POST', `/api/v1/admin/folders/${folder.id}/scan`, { full: false });
+  await expect
+    .poll(
+      async () =>
+        (await searchSongs(context, 'Grid Song')).filter((song) =>
+          song.title.startsWith('Grid Song')
+        ).length,
+      { timeout: 60_000 }
+    )
+    .toBe(4);
+  const gridSongs = (await searchSongs(context, 'Grid Song'))
+    .filter((song) => song.title.startsWith('Grid Song'))
+    .map((song) => song.id);
+
+  /** Waits for the recently-played record the client sends. */
+  const recorded = (): Promise<unknown> =>
+    page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/v1/me/recently-played') &&
+        response.request().method() === 'POST'
+    );
+
+  // A station started from a song records the station, not its album.
+  await page.goto(`${state().baseUrl}/library/songs`);
+  const stationRow = page.locator('.hs-track-row', { hasText: 'Grid Song 1' }).first();
+  await stationRow.hover();
+  await stationRow.getByRole('button', { name: 'More Actions' }).click();
+  const stationRecorded = recorded();
+  await page.getByRole('menuitem', { name: 'Start Radio', exact: true }).click();
+  await stationRecorded;
+  await expect(page.locator('.player-bar .hs-player__title')).toHaveText('Grid Song 1');
+  await page.goto(`${state().baseUrl}/`);
+  const recent = page.getByRole('region', { name: 'Recently Played', exact: true });
+  await expect(
+    recent.getByRole('button', { name: /^(Pause|Play) Grid Song 1 Radio$/ })
+  ).toBeVisible({ timeout: 30_000 });
+  await expect(recent.getByRole('link', { name: /Grid Album 1/ })).toHaveCount(0);
+
+  // A playlist of four albums draws four covers and has a play disc.
+  const playlist = await createPlaylist(context, 'Grid Mix', gridSongs);
+  await page.goto(`${state().baseUrl}/playlist/${playlist.id}`);
+  const playlistRecorded = recorded();
+  await page.getByRole('button', { name: 'Play Grid Mix', exact: true }).click();
+  await playlistRecorded;
+  await expect(page.locator('.player-bar .hs-player__title')).toHaveText(/Grid Song \d/);
+  await page.goto(`${state().baseUrl}/`);
+  const card = recent.locator('.hs-card--playlist', { hasText: 'Grid Mix' });
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  await expect(card.getByRole('button', { name: 'Play Grid Mix', exact: true })).toBeVisible();
+  const images = card.locator('.hs-mosaic img');
+  await expect(images).toHaveCount(4);
+  await expect
+    .poll(() =>
+      images.evaluateAll(
+        (nodes) =>
+          nodes.filter(
+            (node) => node instanceof HTMLImageElement && node.complete && node.naturalWidth > 0
+          ).length
+      )
+    )
+    .toBe(4);
 });

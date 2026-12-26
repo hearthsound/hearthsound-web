@@ -85,7 +85,7 @@
     try {
       const collection = await loadAlbumQueue(album.id);
       if (collection !== null && collection.items.length > 0) {
-        player.play(collection.items, collection.startIndex);
+        player.play(collection.items, collection.startIndex, { kind: 'album', id: album.id });
       }
     } catch (error) {
       toasts.push(

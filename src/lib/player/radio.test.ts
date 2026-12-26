@@ -16,6 +16,7 @@ import {
 } from '#lib/testing/player';
 import { AvailabilityStore } from '#lib/stores/availability.svelte';
 import { ToastStore } from '#lib/stores/toasts.svelte';
+import type { RecentSource } from '#lib/recent/api';
 import type { QueueItem } from './queue.svelte';
 import { RADIO_BATCH } from './radio';
 import { Player } from './player.svelte';
@@ -52,6 +53,7 @@ function rig() {
   const lyrics: string[] = [];
   const covers: string[] = [];
   const focused: string[] = [];
+  const recent: RecentSource[] = [];
   const player = new Player({
     audio,
     crossfader: new FakeCrossfader(),
@@ -62,7 +64,13 @@ function rig() {
     toasts,
     availability: states,
     storage,
-    prewarm: { focus: (id) => focused.push(id) },
+    prewarm: {
+      focus: (id) => focused.push(id),
+      refocus: (id) => focused.push(id)
+    },
+    recent: (source) => {
+      recent.push(source);
+    },
     preload: {
       lyrics: (id) => lyrics.push(id),
       cover: (coverArt) => covers.push(coverArt)
@@ -79,7 +87,8 @@ function rig() {
     storage,
     lyrics,
     covers,
-    focused
+    focused,
+    recent
   };
 }
 
@@ -130,6 +139,24 @@ describe('starting and running a station', () => {
     });
     expect(player.radioMode).toBe(true);
     expect(audio.playCount).toBe(1);
+  });
+
+  it('records the seed of a started station in Recently Played', async () => {
+    const { player, radio, recent } = rig();
+    radio.startResult = stationResult();
+
+    await player.startRadio({ kind: 'artist', id: 'ar_1' });
+
+    expect(recent).toEqual([{ kind: 'station', seed: { kind: 'artist', id: 'ar_1' } }]);
+  });
+
+  it('records nothing for an autoplay queue station', async () => {
+    const { player, radio, recent } = rig();
+    radio.startResult = stationResult();
+
+    await player.startRadio({ kind: 'queue', tracks: ['a'] });
+
+    expect(recent).toEqual([]);
   });
 
   it('toasts a refused start and leaves the queue playing', async () => {
@@ -198,17 +225,38 @@ describe('starting and running a station', () => {
     expect(player.queue.current?.id).toBe('x');
   });
 
-  it('removes only the upcoming radio items on Stop Radio', async () => {
+  it('ends a queue autoplay station and leaves a seeded station alone', async () => {
     const { player, radio } = rig();
     radio.startResult = stationResult();
     await player.startRadio({ kind: 'artist', id: 'ar_1' });
     player.jump(1);
 
-    player.stopRadio();
+    player.endAutoplay();
+
+    expect(player.radio?.id).toBe('rs_1');
+    expect(player.queue.items.map((entry) => entry.id)).toEqual([
+      'r1',
+      'r2',
+      'r3',
+      'r4',
+      'r5',
+      'r6'
+    ]);
+
+    radio.startResult = {
+      id: 'rs_2',
+      kind: 'queue',
+      title: 'Autoplay',
+      items: items('q1', 'q2', 'q3', 'q4', 'q5', 'q6')
+    };
+    await player.startRadio({ kind: 'queue', tracks: ['x'] });
+    player.jump(1);
+
+    player.endAutoplay();
 
     expect(player.radio).toBeNull();
-    expect(player.queue.items.map((entry) => entry.id)).toEqual(['r1', 'r2']);
-    expect(player.queue.current?.id).toBe('r2');
+    expect(player.queue.items.map((entry) => entry.id)).toEqual(['q1', 'q2']);
+    expect(player.queue.current?.id).toBe('q2');
     expect(player.radioMode).toBe(false);
   });
 });
@@ -296,7 +344,7 @@ describe('radio mode shuffle and repeat', () => {
 
 describe('autoplay and waiting', () => {
   it('starts a queue seed at the last item and plays the appended songs next', async () => {
-    const { player, radio } = rig();
+    const { player, radio, recent } = rig();
     player.applyAutoplay(true);
     radio.startResult = {
       id: 'rs_q',
@@ -319,6 +367,7 @@ describe('autoplay and waiting', () => {
       exhausted: false
     });
     expect(player.queue.items.map((entry) => entry.id)).toEqual(['a', 'b', 'q1', 'q2']);
+    expect(recent).toEqual([]);
 
     player.next();
 

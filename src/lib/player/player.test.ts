@@ -20,6 +20,7 @@ import { clientName, CLIENT_NAME_KEY } from './client';
 import { PREFETCH_DELAY_MS, QUEUE_DECLARE_DELAY_MS } from './declaration';
 import { fetchView, playDisc } from './fetch';
 import { Player } from './player.svelte';
+import type { RecentSource } from '#lib/recent/api';
 import type { AttachGrowing } from './growing';
 import { readStoredPlayback } from './restore';
 import type { PlaybackStorage } from './restore';
@@ -53,6 +54,9 @@ interface Rig {
   streams: FakeEventStream;
   toasts: ToastStore;
   states: AvailabilityStore;
+  focused: string[];
+  refocused: string[];
+  recent: RecentSource[];
 }
 
 /**
@@ -73,6 +77,9 @@ function rig(
   const streams = new FakeEventStream();
   const toasts = new ToastStore();
   const states = new AvailabilityStore();
+  const focused: string[] = [];
+  const refocused: string[] = [];
+  const recent: RecentSource[] = [];
   const player = new Player({
     audio,
     createAudio: () => handoff,
@@ -83,9 +90,28 @@ function rig(
     toasts,
     availability: states,
     storage,
-    attachGrowing
+    attachGrowing,
+    prewarm: {
+      focus: (id) => focused.push(id),
+      refocus: (id) => refocused.push(id)
+    },
+    recent: (source) => {
+      recent.push(source);
+    }
   });
-  return { player, audio, handoff, crossfader, vendor, streams, toasts, states };
+  return {
+    player,
+    audio,
+    handoff,
+    crossfader,
+    vendor,
+    streams,
+    toasts,
+    states,
+    focused,
+    refocused,
+    recent
+  };
 }
 
 describe('scrobble threshold', () => {
@@ -446,7 +472,7 @@ describe('player', () => {
     expect(player.prefetch.stateFor('tr_2').availability).toBe('acquiring');
   });
 
-  it('retries a stored file once as a transcode, then gives up', () => {
+  it('retries a stored file once as a transcode, then retries twice before giving up', async () => {
     const { player, audio, toasts } = rig();
     player.play([item('tr_1', { contentType: 'audio/flac', title: 'One' })], 0);
 
@@ -459,8 +485,19 @@ describe('player', () => {
     expect(toasts.items).toEqual([]);
 
     audio.emit('error');
+    expect(player.recovering).toBe(true);
+    expect(toasts.items).toEqual([]);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(audio.playCount).toBe(3);
 
-    expect(audio.playCount).toBe(2);
+    audio.emit('error');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(audio.playCount).toBe(4);
+
+    audio.emit('error');
+
+    expect(player.recovering).toBe(false);
+    expect(player.streamFailure).toBe(true);
     expect(toasts.items.map((toast) => toast.message)).toEqual(['Could not play One.']);
   });
 
@@ -653,22 +690,30 @@ describe('player', () => {
     expect(audio.playCount).toBe(1);
   });
 
-  it('reports a failed acquisition and plays nothing', async () => {
+  it('retries a failed acquisition once, then reports it and plays nothing', async () => {
     const { player, audio, vendor, streams, states, toasts } = rig();
     states.set('x_deezer_t_1', 'remote');
 
     player.play([item('x_deezer_t_1', { title: 'Catalog Song' })], 0);
     await vi.advanceTimersByTimeAsync(0);
     expect(vendor.acquireRequests).toEqual([{ ids: ['x_deezer_t_1'], priority: 'play' }]);
-    streams.emit(
-      acquisitionEvent({
-        acquisitionId: 'ac_1',
-        targetId: 'x_deezer_t_1',
-        state: 'failed',
-        priority: 'play',
-        failureReason: 'all-candidates-failed'
-      })
-    );
+    const failed = acquisitionEvent({
+      acquisitionId: 'ac_1',
+      targetId: 'x_deezer_t_1',
+      state: 'failed',
+      priority: 'play',
+      failureReason: 'all-candidates-failed'
+    });
+    streams.emit(failed);
+    expect(player.progress).toBe('Searching sources');
+    expect(toasts.items).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(500);
+    expect(vendor.acquireRequests).toEqual([
+      { ids: ['x_deezer_t_1'], priority: 'play' },
+      { ids: ['x_deezer_t_1'], priority: 'play', retry: true }
+    ]);
+    streams.emit(failed);
 
     expect(player.progress).toBe('Could not get this song: every source failed.');
     expect(audio.playCount).toBe(0);
@@ -765,11 +810,25 @@ describe('player', () => {
     ]);
 
     audio.emit('error');
-    expect(new URL(audio.src, 'http://localhost').searchParams.get('id')).toBe('tr_1');
+    const resumed = new URL(audio.src, 'http://localhost');
+    expect(resumed.searchParams.get('id')).toBe('tr_1');
+    expect(resumed.searchParams.get('format')).toBe('mp3');
+    expect(resumed.searchParams.get('timeOffset')).toBe('100.000');
+
+    audio.emit('error');
+    expect(player.recovering).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    expect(new URL(audio.src, 'http://localhost').searchParams.get('timeOffset')).toBe('100.000');
+    audio.emit('error');
+    await vi.advanceTimersByTimeAsync(2000);
     audio.emit('error');
 
     expect(new URL(audio.src, 'http://localhost').searchParams.get('id')).toBe('tr_1');
     expect(player.streamFailure).toBe(true);
+    expect(vendor.scrobbles).toEqual([
+      { id: 'tr_1', submission: false, startedAtMs: expect.any(Number) },
+      { id: 'tr_1', submission: true, startedAtMs: expect.any(Number) }
+    ]);
   });
 
   it('shows the new track own length while it is acquired', () => {
@@ -787,11 +846,15 @@ describe('player', () => {
     expect(player.playing).toBe(false);
   });
 
-  it('offers a retry when a stream fails twice, and streams it again on a retry', () => {
+  it('offers a retry when a stream still fails after its retries, and streams it again on a retry', async () => {
     const { player, audio } = rig();
     player.play([item('tr_1', { title: 'One' })], 0);
 
     audio.emit('error');
+    expect(player.recovering).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    audio.emit('error');
+    await vi.advanceTimersByTimeAsync(2000);
     audio.emit('error');
 
     expect(player.streamFailure).toBe(true);
@@ -1011,6 +1074,199 @@ describe('player', () => {
     expect(toasts.items.map((toast) => toast.message)).toEqual([
       'Could not get this song: your daily quota is used up.'
     ]);
+  });
+
+  it('resumes a failed stream at 60 seconds and submits one scrobble', async () => {
+    const { player, audio, vendor } = rig();
+    player.play([item('tr_1', { contentType: 'audio/flac', title: 'One', durationSecs: 200 })], 0);
+    audio.currentTime = 60;
+    audio.emit('timeupdate');
+    expect(vendor.scrobbles).toHaveLength(1);
+
+    audio.emit('error');
+    const resumed = new URL(audio.src, 'http://localhost');
+    expect(resumed.searchParams.get('format')).toBe('mp3');
+    expect(resumed.searchParams.get('timeOffset')).toBe('60.000');
+    expect(audio.currentTime).toBe(0);
+    expect(player.positionSecs).toBe(60);
+
+    audio.currentTime = 40;
+    audio.emit('timeupdate');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(vendor.scrobbles).toEqual([
+      { id: 'tr_1', submission: false, startedAtMs: expect.any(Number) },
+      { id: 'tr_1', submission: true, startedAtMs: expect.any(Number) }
+    ]);
+
+    audio.emit('error');
+    await vi.advanceTimersByTimeAsync(500);
+    audio.currentTime = 5;
+    audio.emit('timeupdate');
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(vendor.scrobbles).toHaveLength(2);
+    expect(player.positionSecs).toBe(105);
+  });
+
+  it('skips a failed song the queue moved to with no toast', async () => {
+    const { player, audio, states, streams, toasts } = rig();
+    states.set('tr_2', 'remote');
+    player.play(
+      [
+        item('tr_1', { contentType: 'audio/flac' }),
+        item('tr_2', { title: 'Two' }),
+        item('tr_3', { contentType: 'audio/flac' })
+      ],
+      0
+    );
+    player.next();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(player.queue.current?.id).toBe('tr_2');
+
+    streams.emit(
+      acquisitionEvent({
+        acquisitionId: 'ac_1',
+        targetId: 'tr_2',
+        state: 'failed',
+        priority: 'play',
+        failureReason: 'no-candidates'
+      })
+    );
+
+    expect(player.queue.current?.id).toBe('tr_3');
+    expect(toasts.items).toEqual([]);
+    expect(player.failureReason).toBeNull();
+    expect(new URL(audio.src, 'http://localhost').searchParams.get('id')).toBe('tr_3');
+  });
+
+  it('keeps a picked song with Retry when its acquisition fails', async () => {
+    const { player, audio, states, streams, toasts } = rig();
+    states.set('tr_1', 'remote');
+    player.play([item('tr_1', { title: 'One' })], 0);
+    await vi.advanceTimersByTimeAsync(0);
+
+    streams.emit(
+      acquisitionEvent({
+        acquisitionId: 'ac_1',
+        targetId: 'tr_1',
+        state: 'failed',
+        priority: 'play',
+        failureReason: 'no-candidates'
+      })
+    );
+
+    expect(player.queue.current?.id).toBe('tr_1');
+    expect(player.failureReason).toBe('no-candidates');
+    expect(audio.playCount).toBe(0);
+    expect(toasts.items.map((toast) => toast.message)).toEqual([
+      'Could not get this song: no source has it.'
+    ]);
+  });
+
+  it('stops skipping after three songs in a row fail before playing', async () => {
+    const { player, states, streams, toasts } = rig();
+    const ids = ['tr_1', 'tr_2', 'tr_3', 'tr_4', 'tr_5'];
+    for (const id of ids) {
+      states.set(id, 'remote');
+    }
+    player.play([item('tr_0', { contentType: 'audio/flac' }), ...ids.map((id) => item(id))], 0);
+    player.next();
+
+    for (const id of ['tr_1', 'tr_2', 'tr_3']) {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(player.queue.current?.id).toBe(id);
+      streams.emit(
+        acquisitionEvent({
+          acquisitionId: 'ac_1',
+          targetId: id,
+          state: 'failed',
+          priority: 'play',
+          failureReason: 'no-candidates'
+        })
+      );
+    }
+    expect(player.queue.current?.id).toBe('tr_4');
+
+    await vi.advanceTimersByTimeAsync(0);
+    streams.emit(
+      acquisitionEvent({
+        acquisitionId: 'ac_1',
+        targetId: 'tr_4',
+        state: 'failed',
+        priority: 'play',
+        failureReason: 'no-candidates'
+      })
+    );
+
+    expect(player.queue.current?.id).toBe('tr_4');
+    expect(player.failureReason).toBe('no-candidates');
+    expect(toasts.items.map((toast) => toast.message)).toEqual([
+      'Could not get this song: no source has it.'
+    ]);
+  });
+
+  it('skips a stream the queue moved to after its retries', async () => {
+    const { player, audio, toasts } = rig();
+    player.play(
+      [item('tr_1'), item('tr_2', { title: 'Two' }), item('tr_3', { title: 'Three' })],
+      0
+    );
+    player.next();
+    expect(player.queue.current?.id).toBe('tr_2');
+
+    audio.emit('error');
+    expect(player.recovering).toBe(true);
+    await vi.advanceTimersByTimeAsync(500);
+    audio.emit('error');
+    await vi.advanceTimersByTimeAsync(2000);
+    audio.emit('error');
+
+    expect(player.queue.current?.id).toBe('tr_3');
+    expect(player.streamFailure).toBe(false);
+    expect(toasts.items).toEqual([]);
+    expect(new URL(audio.src, 'http://localhost').searchParams.get('id')).toBe('tr_3');
+  });
+
+  it('cancels a recovering stream when the disc is pressed and stays paused', async () => {
+    const { player, audio } = rig();
+    player.play([item('tr_1', { title: 'One' })], 0);
+    audio.currentTime = 12;
+    audio.emit('timeupdate');
+
+    audio.emit('error');
+    expect(player.recovering).toBe(true);
+    const plays = audio.playCount;
+
+    player.toggle();
+
+    expect(player.recovering).toBe(false);
+    expect(player.playing).toBe(false);
+    expect(player.positionSecs).toBe(12);
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(audio.playCount).toBe(plays);
+    expect(player.playing).toBe(false);
+  });
+
+  it('names the next song again when it is reported unavailable', () => {
+    const { player, streams, refocused } = rig();
+    player.play([item('tr_1'), item('tr_2')], 0);
+
+    streams.emit(availabilityEvent('tr_2', 'unavailable'));
+
+    expect(refocused).toEqual(['tr_2']);
+  });
+
+  it('records a picked play and records nothing for next or a restart', () => {
+    const { player, recent } = rig();
+    player.play([item('tr_1'), item('tr_2')], 0, { kind: 'album', id: 'al_1' });
+
+    expect(recent).toEqual([{ kind: 'album', id: 'al_1' }]);
+    player.next();
+    player.previous();
+    player.jump(1);
+
+    expect(recent).toEqual([{ kind: 'album', id: 'al_1' }]);
   });
 });
 

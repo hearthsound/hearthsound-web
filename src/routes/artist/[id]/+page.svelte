@@ -253,7 +253,7 @@
         toasts.push('Nothing to play yet.');
         return;
       }
-      player.play(collection.items, collection.startIndex);
+      player.play(collection.items, collection.startIndex, { kind: 'artist', id: artistId });
       player.setShuffle(shuffle);
     } catch (error) {
       toasts.push(
@@ -276,7 +276,8 @@
     if (rows.length > 0) {
       player.play(
         rows.map((track) => queueItemOf(songOf(track))),
-        Math.max(0, index)
+        Math.max(0, index),
+        { kind: 'track', id }
       );
     }
   }
