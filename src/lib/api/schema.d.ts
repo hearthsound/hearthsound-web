@@ -1773,7 +1773,8 @@ export interface paths {
          *     Answers `invalid-request` (400) for an unknown seed kind, a missing seed
          *     field, a wrong id prefix or a count outside 1..=25, `not-found` (404) when
          *     the seed row does not exist, `radio-empty` (422) when discovery found
-         *     nothing, and `internal` when a read fails.
+         *     nothing, `radio-unavailable` (503) when the music sources did not answer,
+         *     and `internal` when a read fails.
          */
         post: operations["start_radio"];
         delete?: never;
@@ -1841,8 +1842,9 @@ export interface paths {
          *     # Errors
          *
          *     Answers `invalid-request` (400) for a count outside 1..=25, `not-found`
-         *     (404) for an unknown, foreign or expired session, and `internal` when a
-         *     read fails.
+         *     (404) for an unknown, foreign or expired session,
+         *     `radio-unavailable` (503) when the music sources did not answer and nothing
+         *     could be served, and `internal` when a read fails.
          */
         post: operations["next_radio_tracks"];
         delete?: never;
@@ -6571,6 +6573,15 @@ export interface operations {
                     "application/problem+json": components["schemas"]["Problem"];
                 };
             };
+            /** @description The music sources did not answer */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
         };
     };
     list_radio_stations: {
@@ -6650,6 +6661,15 @@ export interface operations {
             };
             /** @description No such session belongs to the caller */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The music sources did not answer */
+            503: {
                 headers: {
                     [name: string]: unknown;
                 };
