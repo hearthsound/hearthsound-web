@@ -98,12 +98,15 @@ function candidateConfig(): Record<string, unknown> {
 /** Puts the catalog and discovery fixtures back in service with the suite's layers. */
 async function ensureLayers(context: BrowserContext): Promise<void> {
   const slugs = await providerSlugs(context);
+  const catalogConfig = {
+    searchResults: CATALOG_SONGS.map((title, index) => ({ text: title, track: index + 1 }))
+  };
   if (!slugs.includes(CATALOG_SLUG)) {
     await createProvider(context, {
       slug: CATALOG_SLUG,
       pluginId: ALBUM_CATALOG,
       displayName: 'Album catalog',
-      serverConfig: {},
+      serverConfig: catalogConfig,
       hostConfig: null
     });
   }
@@ -116,6 +119,7 @@ async function ensureLayers(context: BrowserContext): Promise<void> {
       hostConfig: null
     });
   }
+  await patchProvider(context, CATALOG_SLUG, { serverConfig: catalogConfig });
   await patchProvider(context, SCROBBLE_SLUG, { serverConfig: state().scrobbleConfig });
   await setLayer(context, 'catalog', [CATALOG_SLUG, HELLO_SLUG]);
   await setLayer(context, 'scrobble', [SCROBBLE_SLUG]);
