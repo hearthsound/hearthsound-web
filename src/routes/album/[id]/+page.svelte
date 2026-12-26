@@ -36,6 +36,7 @@
   import { artistHref } from '#lib/paths';
   import { player } from '#lib/player/player.svelte';
   import { queueItemOf } from '#lib/player/tracks';
+  import { startStation } from '#lib/radio/start';
   import { availability } from '#lib/stores/availability.svelte';
   import { events } from '#lib/stores/events.svelte';
   import { session } from '#lib/stores/session.svelte';
@@ -323,6 +324,15 @@
     >
       <Icon name="adwaita-play" />
     </button>
+    <Button
+      variant="flat"
+      shape="icon"
+      icon="custom-radio"
+      label="Start Radio"
+      busy={player.radioStarting === `album:${albumId}`}
+      disabled={!hasTracks}
+      onclick={() => void startStation({ kind: 'album', id: albumId })}
+    />
     <Button
       variant="flat"
       shape="icon"

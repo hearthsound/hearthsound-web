@@ -26,6 +26,7 @@
   import { goBack, navigate } from '#lib/navigation';
   import { player } from '#lib/player/player.svelte';
   import { coverArtUrl } from '#lib/player/stream';
+  import { startStation } from '#lib/radio/start';
   import GeneratedPlaylistDialog from '#lib/library/GeneratedPlaylistDialog.svelte';
   import TrackRowPlaceholders from '#lib/library/TrackRowPlaceholders.svelte';
   import { changedOrder } from '#lib/library/playlist-order';
@@ -388,6 +389,15 @@
     >
       <Icon name="adwaita-play" />
     </button>
+    <Button
+      variant="flat"
+      shape="icon"
+      icon="custom-radio"
+      label="Start Radio"
+      busy={player.radioStarting === `playlist:${id}`}
+      disabled={empty}
+      onclick={() => void startStation({ kind: 'playlist', id })}
+    />
     <Button
       variant="flat"
       shape="icon"

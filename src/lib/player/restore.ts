@@ -16,14 +16,26 @@
  *
  * The stored shape is one JSON object, with `version` `1`, `items` (the queue
  * in play order), `currentIndex` (the index of the current track, `-1` for an
- * empty queue), `positionSecs` (how far into that track playback was) and
- * `original` (the order shuffle replaced, or `null`). Only the tracks around
- * the current one are kept - at most {@link PLAYBACK_QUEUE_LIMIT} of them - so
- * a queue built from a whole library cannot fill the storage. The shuffle and
- * repeat choices themselves are the player choices `settings.ts` keeps; this
- * entry carries the order a shuffled queue held.
+ * empty queue), `positionSecs` (how far into that track playback was),
+ * `original` (the order shuffle replaced, or `null`) and `radio` (the active
+ * radio session, or `null`). Only the tracks around the current one are kept -
+ * at most {@link PLAYBACK_QUEUE_LIMIT} of them - so a queue built from a whole
+ * library cannot fill the storage. The shuffle and repeat choices themselves
+ * are the player choices `settings.ts` keeps; this entry carries the order a
+ * shuffled queue held.
  */
+import type { Availability } from '#lib/subsonic/types';
 import type { QueueItem } from './queue.svelte';
+import type { RadioKind, RadioSession } from './radio';
+
+/** The availability values a stored queue item may carry. */
+const AVAILABILITIES: readonly Availability[] = [
+  'local',
+  'cached',
+  'acquiring',
+  'remote',
+  'unavailable'
+];
 
 /** The prefix every account's stored playback key starts with. */
 export const PLAYBACK_STORAGE_PREFIX = 'hearthsound.playback.';
@@ -57,6 +69,56 @@ export interface StoredPlayback {
   positionSecs: number;
   /** The order shuffle replaced while it was on, or `null`. */
   original: QueueItem[] | null;
+  /** The radio session the queue belongs to, or `null` when there is none. */
+  radio: RadioSession | null;
+}
+
+/** The seed kinds a stored radio session may name. */
+const RADIO_KINDS: readonly RadioKind[] = [
+  'track',
+  'artist',
+  'album',
+  'playlist',
+  'genre',
+  'queue'
+];
+
+/**
+ * Reads one stored radio session.
+ *
+ * An entry that is not an object with an id, a known kind and a title is not a
+ * session and reads as `null`; an absent or malformed exhausted flag counts as
+ * not exhausted.
+ *
+ * @param value The stored value.
+ * @returns The session, or `null` when the value is not one.
+ */
+function parseRadio(value: unknown): RadioSession | null {
+  if (typeof value !== 'object' || value === null) {
+    return null;
+  }
+  const record = value as Record<string, unknown>;
+  if (
+    typeof record.id !== 'string' ||
+    typeof record.title !== 'string' ||
+    typeof record.kind !== 'string' ||
+    !RADIO_KINDS.includes(record.kind as RadioKind)
+  ) {
+    return null;
+  }
+  const session: RadioSession = {
+    id: record.id,
+    kind: record.kind as RadioKind,
+    title: record.title,
+    exhausted: record.exhausted === true
+  };
+  if (typeof record.seedId === 'string') {
+    session.seedId = record.seedId;
+  }
+  if (typeof record.genre === 'string') {
+    session.genre = record.genre;
+  }
+  return session;
 }
 
 /**
@@ -155,6 +217,18 @@ function parseItem(value: unknown): QueueItem | null {
   }
   if (typeof record.rating === 'number' && Number.isFinite(record.rating)) {
     item.rating = record.rating;
+  }
+  if (record.radio === true) {
+    item.radio = true;
+  }
+  if (record.revealed === true) {
+    item.revealed = true;
+  }
+  if (
+    typeof record.availability === 'string' &&
+    AVAILABILITIES.includes(record.availability as Availability)
+  ) {
+    item.availability = record.availability as Availability;
   }
   return item;
 }
@@ -299,7 +373,8 @@ export function parseStoredPlayback(raw: string | null): StoredPlayback | null {
     items,
     currentIndex: items.length === 0 ? -1 : (index as number),
     positionSecs,
-    original
+    original,
+    radio: parseRadio(record.radio)
   };
 }
 
@@ -332,7 +407,8 @@ export function limitStoredPlayback(playback: StoredPlayback): StoredPlayback {
     items,
     currentIndex: playback.currentIndex - start,
     positionSecs: playback.positionSecs,
-    original
+    original,
+    radio: playback.radio
   };
 }
 

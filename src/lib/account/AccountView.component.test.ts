@@ -92,7 +92,7 @@ describe('the account page', () => {
     const headings = screen
       .getAllByRole('heading', { level: 2 })
       .map((heading) => heading.textContent);
-    expect(headings).toEqual(['Password', 'API Keys', 'App Passwords', 'Playback']);
+    expect(headings).toEqual(['Password', 'API Keys', 'App Passwords', 'Playback', 'Radio']);
   });
 
   it('says what each empty list means', async () => {

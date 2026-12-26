@@ -122,6 +122,15 @@ describe('fetch view', () => {
   it('draws no pill while nothing is fetched', () => {
     expect(fetchView(null, null)).toEqual({ failed: false, fetching: false, pill: null });
   });
+
+  it('spins with no pill while waiting for a station refill', () => {
+    expect(fetchView(null, null, false, true, true)).toEqual({
+      failed: false,
+      fetching: true,
+      pill: null
+    });
+    expect(playDisc(fetchView(null, null, false, true, true), false)).toBe('fetching');
+  });
 });
 
 describe('play disc', () => {

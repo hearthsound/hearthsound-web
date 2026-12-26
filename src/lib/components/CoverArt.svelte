@@ -38,6 +38,8 @@
     alt?: string;
     /** The class that sizes the image or the placeholder in its box. */
     class?: string;
+    /** Whether the cover takes the head of the image queue. */
+    priority?: boolean;
   }
 
   let {
@@ -45,7 +47,8 @@
     icon = 'adwaita-album',
     size = 300,
     alt = '',
-    class: extra = ''
+    class: extra = '',
+    priority = false
   }: Props = $props();
 
   /** Where the box is: waiting for the image, showing it, or done trying. */
@@ -96,7 +99,7 @@
         phase = 'shown';
         return;
       }
-      const load = imageLoader.load(source);
+      const load = imageLoader.load(source, { first: priority });
       pending = load;
       void load.done.then((ok) => (phase = ok ? 'shown' : 'failed'));
     };

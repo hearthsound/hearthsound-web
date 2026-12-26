@@ -18,7 +18,9 @@
   import { albumLabels } from '#lib/library/editions';
   import ArtistCard from '#lib/components/ArtistCard.svelte';
   import SongRow from '#lib/components/SongRow.svelte';
+  import StationCard from '#lib/components/StationCard.svelte';
   import { loadCollection } from '#lib/library/queue-source';
+  import type { RadioStationView } from '#lib/radio/api';
   import { canUpload } from '#lib/nav';
   import { navContext } from '#lib/nav-context';
   import { goBack, navigate } from '#lib/navigation';
@@ -47,7 +49,8 @@
     | { kind: 'album'; id: string; album: AlbumID3 }
     | { kind: 'artist'; id: string; artist: ArtistID3 }
     | { kind: 'playlist'; id: string; playlist: Playlist }
-    | { kind: 'song'; id: string; song: Child };
+    | { kind: 'song'; id: string; song: Child }
+    | { kind: 'station'; id: string; station: RadioStationView };
 
   const id = $derived(page.params.section ?? '');
   const section = $derived(HOME_SECTION_BY_ID[id]);
@@ -75,6 +78,9 @@
   const playlists = $derived(
     rows.items.flatMap((item) => (item.kind === 'playlist' ? [item.playlist] : []))
   );
+  const stations = $derived(
+    rows.items.flatMap((item) => (item.kind === 'station' ? [item.station] : []))
+  );
 
   /** The title the read named, which is the seed artist's name on one shelf. */
   let readTitle = $state<string | null>(null);
@@ -87,7 +93,9 @@
         ? songs.length
         : section?.kind === 'playlist'
           ? playlists.length
-          : albums.length
+          : section?.kind === 'station'
+            ? stations.length
+            : albums.length
   );
 
   /** Whether the page still belongs to the first read. */
@@ -127,7 +135,12 @@
             id: playlist.id,
             playlist
           })),
-          ...answer.songs.map((song) => ({ kind: 'song' as const, id: song.id, song }))
+          ...answer.songs.map((song) => ({ kind: 'song' as const, id: song.id, song })),
+          ...answer.stations.map((station) => ({
+            kind: 'station' as const,
+            id: `${station.kind}:${station.id ?? station.genre ?? station.title}`,
+            station
+          }))
         ],
         next: answer.next
       };
@@ -287,6 +300,30 @@
           {/each}
         </div>
       </EndlessLoader>
+    {/if}
+  {:else if section.kind === 'station'}
+    {#if busy && stations.length === 0}
+      <div class="loading" aria-busy="true">
+        <span class="hs-visually-hidden" role="status">Loading...</span>
+        <div class="hs-card-grid cards" bind:this={albumGrid}>
+          <CardPlaceholders items={0} grid={albumGrid} rows={2} />
+        </div>
+      </div>
+    {:else if stations.length === 0}
+      <div class="state">
+        <StatusPage
+          level={2}
+          icon="custom-radio"
+          title="No Stations Yet"
+          text="Stations built from what you listen to show up here."
+        />
+      </div>
+    {:else}
+      <div class="hs-card-grid cards">
+        {#each stations as station (`${station.kind}:${station.id ?? station.genre ?? station.title}`)}
+          <StationCard {station} />
+        {/each}
+      </div>
     {/if}
   {:else if section.kind === 'playlist'}
     {#if busy && playlists.length === 0}

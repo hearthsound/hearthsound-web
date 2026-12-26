@@ -89,7 +89,8 @@ describe('stored playback', () => {
       ],
       currentIndex: 1,
       positionSecs: 37.5,
-      original: null
+      original: null,
+      radio: null
     };
     const storage = new FakeStorage();
 
@@ -136,7 +137,8 @@ describe('stored playback', () => {
       items,
       currentIndex: 3000,
       positionSecs: 12,
-      original: [...items].reverse()
+      original: [...items].reverse(),
+      radio: null
     });
 
     const playback = stored(storage);
@@ -154,7 +156,8 @@ describe('stored playback', () => {
       items: [item('tr_1')],
       currentIndex: 0,
       positionSecs: 10,
-      original: null
+      original: null,
+      radio: null
     });
     const { player } = rig(storage);
 
@@ -166,19 +169,56 @@ describe('stored playback', () => {
     expect(player.queue.current?.id).toBe('tr_1');
   });
 
+  it('keeps the radio session and the radio and revealed flags', () => {
+    const storage = new FakeStorage();
+    const playback: StoredPlayback = {
+      items: [
+        { ...item('tr_1'), radio: true, revealed: true },
+        { ...item('tr_2'), radio: true }
+      ],
+      currentIndex: 0,
+      positionSecs: 12,
+      original: null,
+      radio: { id: 'rs_1', kind: 'genre', title: 'Rock Radio', genre: 'rock', exhausted: false }
+    };
+
+    writeStoredPlayback(storage, USER, playback);
+    expect(stored(storage)).toEqual(playback);
+
+    const { player } = rig(storage);
+    player.restorePlayback(USER);
+    expect(player.radio).toEqual(playback.radio);
+    expect(player.queue.items[0].radio).toBe(true);
+    expect(player.queue.items[0].revealed).toBe(true);
+  });
+
+  it('reads an absent or malformed radio session as null', () => {
+    const raw = JSON.stringify({
+      version: 1,
+      items: [item('tr_1')],
+      currentIndex: 0,
+      positionSecs: 0,
+      radio: { id: 'rs_1', kind: 'unknown', title: 'Bad' }
+    });
+
+    expect(parseStoredPlayback(raw)?.radio).toBeNull();
+  });
+
   it('clears every account playback on the browser', () => {
     const storage = new FakeStorage();
     writeStoredPlayback(storage, 'us_1', {
       items: [item('tr_1')],
       currentIndex: 0,
       positionSecs: 10,
-      original: null
+      original: null,
+      radio: null
     });
     writeStoredPlayback(storage, 'us_2', {
       items: [item('tr_2')],
       currentIndex: 0,
       positionSecs: 4,
-      original: null
+      original: null,
+      radio: null
     });
     const { player } = rig(storage);
 
@@ -209,7 +249,8 @@ describe('player restore', () => {
       ],
       currentIndex: 0,
       positionSecs: 37,
-      original: null
+      original: null,
+      radio: null
     };
     writeStoredPlayback(storage, USER, playback);
     const { player, audio, vendor } = rig(storage);
@@ -238,7 +279,8 @@ describe('player restore', () => {
       items: [item('tr_1', { title: 'One', durationSecs: 100 })],
       currentIndex: 0,
       positionSecs: 37,
-      original: null
+      original: null,
+      radio: null
     });
     const { player, audio, vendor } = rig(storage);
     player.restorePlayback(USER);
@@ -260,7 +302,8 @@ describe('player restore', () => {
       items: [item('x_deezer_1', { title: 'Catalog Song', durationSecs: 200 })],
       currentIndex: 0,
       positionSecs: 40,
-      original: null
+      original: null,
+      radio: null
     });
     const { player, audio, vendor, streams, states } = rig(storage);
     states.set('x_deezer_1', 'remote');
@@ -407,7 +450,8 @@ describe('player restore', () => {
       items: [item('tr_1', { durationSecs: 100 })],
       currentIndex: 0,
       positionSecs: 20,
-      original: null
+      original: null,
+      radio: null
     });
     const { player, audio } = rig(storage);
     player.restorePlayback(USER);
@@ -459,7 +503,8 @@ describe('player restore', () => {
       items: [item('tr_9', { durationSecs: 100 })],
       currentIndex: 0,
       positionSecs: 5,
-      original: null
+      original: null,
+      radio: null
     });
     const answer = Promise.withResolvers<PlayQueue | null>();
     const { player, vendor } = rig(storage);

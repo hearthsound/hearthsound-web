@@ -16,6 +16,7 @@
   one, and the next cover id tries again (f15b, f15c).
 -->
 <script lang="ts">
+  import CoverArt from '#lib/components/CoverArt.svelte';
   import { formatDuration } from '#lib/format';
   import { failureSentence } from '#lib/labels';
   import { fetchView, playDisc } from '#lib/player/fetch';
@@ -23,7 +24,6 @@
   import { player } from '#lib/player/player.svelte';
   import type { RepeatMode } from '#lib/player/settings';
   import { hasAcquisitionSource } from '#lib/player/source';
-  import { coverArtUrl } from '#lib/player/stream';
   import { session } from '#lib/stores/session.svelte';
   import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
@@ -44,7 +44,8 @@
       player.fetchProgress,
       player.failureReason,
       player.streamFailure,
-      hasAcquisitionSource(session.systemInfo)
+      hasAcquisitionSource(session.systemInfo),
+      player.radioWaiting
     )
   );
   const disc = $derived(playDisc(fetchState, player.playing));
@@ -54,16 +55,6 @@
   const queueOpen = $derived(nowPlaying.opened);
   const fraction = $derived(
     duration > 0 ? Math.min(100, Math.max(0, (position / duration) * 100)) : 0
-  );
-
-  /** The cover id whose image failed, so a new id gets a fresh image. */
-  let failedCover = $state<string | null>(null);
-  const coverShown = $derived(
-    current !== null &&
-      current.coverArt !== null &&
-      current.coverArt !== undefined &&
-      current.coverArt !== '' &&
-      failedCover !== current.coverArt
   );
 
   /**
@@ -132,15 +123,7 @@
       onclick={openQueue}
     >
       <span class="hs-player__cover">
-        {#if coverShown}
-          <img
-            src={coverArtUrl(current.coverArt ?? '', 96)}
-            alt=""
-            onerror={() => (failedCover = current?.coverArt ?? null)}
-          />
-        {:else}
-          <Icon name="adwaita-song" />
-        {/if}
+        <CoverArt coverArt={current.coverArt} icon="adwaita-song" size={96} priority />
       </span>
       <span class="hs-player__meta">
         <span class="hs-player__title-row">
@@ -180,7 +163,7 @@
         icon="adwaita-shuffle"
         label={player.shuffle ? 'Shuffle On' : 'Shuffle Off'}
         pressed={player.shuffle}
-        disabled={idle}
+        disabled={idle || player.radioMode}
         onclick={() => player.toggleShuffle()}
       />
       <Button
@@ -283,15 +266,7 @@
       onclick={openQueue}
     >
       <span class="hs-player__cover">
-        {#if coverShown}
-          <img
-            src={coverArtUrl(current.coverArt ?? '', 96)}
-            alt=""
-            onerror={() => (failedCover = current?.coverArt ?? null)}
-          />
-        {:else}
-          <Icon name="adwaita-song" />
-        {/if}
+        <CoverArt coverArt={current.coverArt} icon="adwaita-song" size={96} priority />
       </span>
       <span class="hs-player__meta">
         <span class="hs-player__title-row">

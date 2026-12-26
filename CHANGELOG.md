@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Start a radio station from any song, artist, album or playlist, or let autoplay keep playing when a queue ends.
+
+### Added
+
+- Start Radio in every song menu and on the album, artist and playlist pages.
+- Home shows Recommended Stations from recent listening; station cards play the station and toggle playback when pressed again.
+- The pinned queue bar holds the Autoplay switch and Stop Radio; future station songs stay hidden until they play, with a heading and a note explaining the station.
+- Account > Radio sets Autoplay and how many songs play before the same artist returns.
+- While a station skips ahead, the song left behind is cancelled on the server; a fetched song shows its normal cover, title, artist and lyrics spinner while its cover and lyrics load in parallel.
+
+### Changed
+
+- In radio mode shuffle is disabled and repeat cycles between off and song.
+
 ## [0.8.1] - 2026-12-24
 
 ### Fixed

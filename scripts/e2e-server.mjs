@@ -64,8 +64,17 @@ const FIXTURE_IDS = [
   'com.example.album-catalog',
   'com.example.acquisition-fixture',
   'com.example.scrobble-fixture',
-  'com.example.discography-catalog'
+  'com.example.discography-catalog',
+  'com.example.http-catalog'
 ];
+
+/** The fresh catalog tracks the local HTTP endpoint serves for radio tests. */
+const RADIO_CATALOG_TRACKS = [1, 2, 3, 4, 5].map((number) => ({
+  id: `radio-catalog-track-${number}`,
+  title: `Radio Song ${number}`,
+  artists: ['Radio Artist'],
+  durationMs: 180_000
+}));
 
 /** The artist the album catalog fixture credits, which the discovery tables name. */
 const CATALOG_ARTIST = 'Fixture Artist';
@@ -277,7 +286,19 @@ async function startSink() {
   const service = createHttpServer((request, response) => {
     request.resume();
     request.on('end', () => {
+      const requested = new URL(request.url ?? '/', 'http://127.0.0.1');
       response.writeHead(200, { 'content-type': 'application/json' });
+      if (requested.pathname === '/catalog') {
+        const query = (requested.searchParams.get('q') ?? '').toLowerCase();
+        const tracks = RADIO_CATALOG_TRACKS.filter(
+          (track) =>
+            track.id === query ||
+            query.includes(track.title.toLowerCase()) ||
+            track.title.toLowerCase().includes(query)
+        );
+        response.end(JSON.stringify(tracks));
+        return;
+      }
       response.end('{}');
     });
   });
@@ -308,6 +329,13 @@ function scrobbleConfiguration(endpoint) {
     // A discovery service names the shared identifiers it knows an artist by,
     // which is what the server resolves to the row the catalog already holds.
     similarArtists: [
+      {
+        name: CATALOG_ARTIST,
+        ids: [{ namespace: 'mb-artist', value: 'album-catalog-mb-artist-1' }]
+      }
+    ],
+    genreTracks: CATALOG_SONGS.map(track),
+    genreArtists: [
       {
         name: CATALOG_ARTIST,
         ids: [{ namespace: 'mb-artist', value: 'album-catalog-mb-artist-1' }]
@@ -410,6 +438,7 @@ export async function setup() {
         title: track.title,
         artist: 'Test Artist',
         album: 'Test Album',
+        genre: 'Rock',
         track: track.track,
         ...(track.lyrics === undefined ? {} : { lyrics: track.lyrics })
       }
@@ -436,7 +465,13 @@ export async function setup() {
 
   const baseUrl = `http://127.0.0.1:${port}`;
   server = spawn(binary, ['serve', '--config', configPath], {
-    env: { ...process.env, HTTPS_PROXY: CLOSED_PROXY, HTTP_PROXY: CLOSED_PROXY },
+    env: {
+      ...process.env,
+      HTTPS_PROXY: CLOSED_PROXY,
+      HTTP_PROXY: CLOSED_PROXY,
+      NO_PROXY: '127.0.0.1,localhost',
+      no_proxy: '127.0.0.1,localhost'
+    },
     stdio: ['ignore', 'pipe', 'pipe']
   });
   server.stdout.on('data', (chunk) => {

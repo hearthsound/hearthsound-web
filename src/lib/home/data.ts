@@ -19,6 +19,8 @@ import {
   libraryApi,
   type AlbumListType
 } from '#lib/subsonic/library';
+import { listStations } from '#lib/radio/api';
+import type { RadioStationView } from '#lib/radio/api';
 import type { AlbumID3, ArtistID3, Child, Playlist, Starred2 } from '#lib/subsonic/types';
 
 import { HOME_SECTION_BY_ID } from './sections';
@@ -72,6 +74,8 @@ export interface HomeContent {
   songs: Child[];
   /** The playlists of a playlist shelf. */
   playlists: Playlist[];
+  /** The stations of the Recommended Stations shelf. */
+  stations: RadioStationView[];
   /**
    * The title to draw instead of the section's own, when the read names one:
    * Because You Listen to carries the seed artist's name.
@@ -139,13 +143,23 @@ export function createHomeShelfReader(
   const liked = (): Promise<Starred2> => (starred ??= libraryApi.starred());
 
   return async (id) => {
-    const content: HomeContent = { albums: [], artists: [], songs: [], playlists: [] };
+    const content: HomeContent = {
+      albums: [],
+      artists: [],
+      songs: [],
+      playlists: [],
+      stations: []
+    };
     if (HOME_SECTION_BY_ID[id] === undefined) {
       return content;
     }
 
     if (id === 'recommended-albums') {
       content.albums = (await libraryApi.recommendedAlbums(size)).slice(0, size);
+      return content;
+    }
+    if (id === 'recommended-stations') {
+      content.stations = await listStations(size);
       return content;
     }
     if (id === 'because-you-listen') {
@@ -215,7 +229,14 @@ export async function loadHomePage(
   count: number
 ): Promise<HomePageContent> {
   const section = HOME_SECTION_BY_ID[id];
-  const page: HomePageContent = { albums: [], artists: [], songs: [], playlists: [], next: null };
+  const page: HomePageContent = {
+    albums: [],
+    artists: [],
+    songs: [],
+    playlists: [],
+    stations: [],
+    next: null
+  };
   if (section === undefined) {
     return page;
   }
@@ -226,6 +247,8 @@ export async function loadHomePage(
     }
     if (id === 'recommended-albums') {
       page.albums = await libraryApi.recommendedAlbums(HOME_LONG_LIST_SIZE);
+    } else if (id === 'recommended-stations') {
+      page.stations = await listStations(24);
     } else if (id === 'because-you-listen') {
       const answer = await libraryApi.similarArtistAlbums(HOME_LONG_LIST_SIZE);
       page.albums = answer.album ?? [];

@@ -36,23 +36,24 @@ describe('home sections', () => {
   it('titles every section and gives it a known item shape', () => {
     for (const section of HOME_SECTIONS) {
       expect(section.title.trim()).not.toBe('');
-      expect(['album', 'artist', 'playlist', 'song']).toContain(section.kind);
+      expect(['album', 'artist', 'playlist', 'song', 'station']).toContain(section.kind);
     }
   });
 
-  it('shows the first eight sections to a browser with nothing stored', () => {
-    expect(HOME_SECTIONS.filter((section) => section.defaultOn)).toHaveLength(8);
-    expect(HOME_SECTIONS.slice(0, 8).every((section) => section.defaultOn)).toBe(true);
-    expect(HOME_SECTIONS.slice(8).every((section) => !section.defaultOn)).toBe(true);
+  it('shows the first nine sections to a browser with nothing stored', () => {
+    expect(HOME_SECTIONS.filter((section) => section.defaultOn)).toHaveLength(9);
+    expect(HOME_SECTIONS.slice(0, 9).every((section) => section.defaultOn)).toBe(true);
+    expect(HOME_SECTIONS.slice(9).every((section) => !section.defaultOn)).toBe(true);
   });
 
-  it('marks the four Discovery sections that wait for their data source', () => {
+  it('marks the five Discovery sections that wait for their data source', () => {
     const discovery = HOME_SECTIONS.filter((section) => section.discovery).map(
       (section) => section.id
     );
 
     expect(discovery).toEqual([
       'recommended-albums',
+      'recommended-stations',
       'because-you-listen',
       'generated-playlists',
       'mood-playlists'

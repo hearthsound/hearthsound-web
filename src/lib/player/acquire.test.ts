@@ -17,6 +17,7 @@ interface Rig {
   vendor: FakeVendor;
   ready: Mock<() => void>;
   failed: Mock<(message: string, details?: string) => void>;
+  abandoned: Mock<(acquisitionId: string, trackId: string) => void>;
 }
 
 /**
@@ -28,9 +29,15 @@ function rig(): Rig {
   const vendor = new FakeVendor();
   const ready = vi.fn();
   const failed = vi.fn();
-  const options: AcquireFlowOptions = { api: vendor, onReady: ready, onFailed: failed };
+  const abandoned = vi.fn();
+  const options: AcquireFlowOptions = {
+    api: vendor,
+    onReady: ready,
+    onFailed: failed,
+    onAbandoned: abandoned
+  };
   const flow = new AcquireFlow(options);
-  return { flow, vendor, ready, failed };
+  return { flow, vendor, ready, failed, abandoned };
 }
 
 describe('acquisition flow', () => {
@@ -465,5 +472,102 @@ describe('acquisition flow', () => {
     expect(vendor.acquireRequests).toEqual([
       { ids: ['x_deezer_1'], priority: 'play', retry: true }
     ]);
+  });
+
+  it('reports a waiting acquisition when the listener leaves it', async () => {
+    const { flow, vendor, abandoned } = rig();
+    vendor.acquisitions = [{ id: 'ac_1', targetId: 'tr_1', state: 'queued', priority: 'play' }];
+    await flow.request('tr_1');
+
+    flow.leave();
+
+    expect(abandoned).toHaveBeenCalledWith('ac_1', 'tr_1');
+    expect(flow.requestedId).toBeNull();
+    expect(flow.label).toBeNull();
+  });
+
+  it('keeps a fast-start acquisition tracked through detach and drops it when the file lands', async () => {
+    const { flow, vendor, abandoned } = rig();
+    vendor.acquisitions = [
+      {
+        id: 'ac_1',
+        targetId: 'tr_9',
+        state: 'downloading',
+        priority: 'play',
+        fastStart: true
+      }
+    ];
+    await flow.request('tr_9');
+
+    flow.detach();
+    expect(flow.status).toEqual({ kind: 'idle' });
+    expect(flow.requestedId).toBe('tr_9');
+    expect(flow.label).toBeNull();
+
+    flow.apply(
+      acquisitionEvent({
+        acquisitionId: 'ac_1',
+        targetId: 'tr_9',
+        state: 'downloading',
+        priority: 'play',
+        percent: 60
+      })
+    );
+    flow.apply(
+      acquisitionEvent({
+        acquisitionId: 'ac_1',
+        targetId: 'tr_9',
+        state: 'completed',
+        priority: 'play'
+      })
+    );
+    flow.leave();
+
+    expect(abandoned).not.toHaveBeenCalled();
+  });
+
+  it('clears a fast-start acquisition when the track becomes local', async () => {
+    const { flow, vendor, abandoned } = rig();
+    vendor.acquisitions = [
+      {
+        id: 'ac_1',
+        targetId: 'tr_9',
+        state: 'downloading',
+        priority: 'play',
+        fastStart: true
+      }
+    ];
+    await flow.request('tr_9');
+    flow.detach();
+
+    flow.apply(availabilityEvent('tr_9', 'local'));
+    flow.leave();
+
+    expect(abandoned).not.toHaveBeenCalled();
+  });
+
+  it('does not track an acquisition that was already stored', async () => {
+    const { flow, vendor, abandoned } = rig();
+    vendor.acquisitions = [{ id: 'ac_2', targetId: 'tr_4', state: 'completed', priority: 'play' }];
+    await flow.request('tr_4');
+
+    flow.leave();
+
+    expect(abandoned).not.toHaveBeenCalled();
+  });
+
+  it('reports a late non-terminal answer for a request the listener left', async () => {
+    const { flow, vendor, abandoned } = rig();
+    vendor.hold = true;
+    const request = flow.request('tr_a');
+    flow.clear();
+    vendor.acquisitions = [
+      { id: 'ac_1', targetId: 'tr_a', state: 'downloading', priority: 'play', percent: 5 }
+    ];
+    vendor.releaseAcquire('tr_a');
+
+    await request;
+
+    expect(abandoned).toHaveBeenCalledWith('ac_1', 'tr_a');
   });
 });

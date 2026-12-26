@@ -22,6 +22,7 @@
  * device in `queue-sync.ts`.
  */
 import type { ProgressState } from '#lib/labels';
+import { writeAutoplay } from '#lib/account/playback';
 import { availability } from '#lib/stores/availability.svelte';
 import type { AvailabilityStore } from '#lib/stores/availability.svelte';
 import { events, EVENTS_LOST_CODE } from '#lib/stores/events.svelte';
@@ -31,6 +32,9 @@ import type { ToastStore } from '#lib/stores/toasts.svelte';
 import { vendor } from '#lib/subsonic/vendor';
 import type { VendorApi } from '#lib/subsonic/vendor';
 import type { FailureReason, PlayQueue } from '#lib/subsonic/types';
+import { RadioApiError, radioApi as defaultRadioApi } from '#lib/radio/api';
+import type { RadioApi } from '#lib/radio/api';
+import { imageLoader } from '#lib/ui/image-loader';
 
 import { AcquireFlow } from './acquire.svelte';
 import type { AcquireMode } from './acquire.svelte';
@@ -41,9 +45,20 @@ import type { Crossfader } from './crossfade';
 import { QueueDeclaration } from './declaration';
 import { MediaSessionPublisher } from './media-session';
 import { PrefetchTracker } from './prefetch.svelte';
+import { prewarmer } from './prewarm';
+import type { Prewarmer } from './prewarm';
 import { QueueStore } from './queue.svelte';
 import type { QueueItem } from './queue.svelte';
 import { SavedQueueSync } from './queue-sync';
+import {
+  AUTOPLAY_SEEDS,
+  RADIO_BATCH,
+  RADIO_EXCLUDE_LIMIT,
+  RADIO_LOOKAHEAD,
+  seedKey
+} from './radio';
+import type { RadioSeed, RadioSession } from './radio';
+import { preloadLyrics } from './lyrics-cache';
 import {
   clearAllStoredPlayback,
   PLAYBACK_POSITION_WRITE_SECS,
@@ -63,11 +78,18 @@ import {
 import type { RepeatMode } from './settings';
 import { attachMediaSource } from './growing';
 import type { AttachGrowing, GrowingStream, GrowingView } from './growing';
-import { handoffUrl, growingStreamUrl, streamSource, streamUrl } from './stream';
+import { coverArtUrl, handoffUrl, growingStreamUrl, streamSource, streamUrl } from './stream';
 import type { StreamFormat } from './stream';
 
 /** How early an `ended` event before the track's duration counts as a failed stream. */
 const EARLY_END_SECS = 2;
+
+/** The repeat modes radio mode cycles through: `all` is skipped. */
+const RADIO_REPEAT_CYCLE: Readonly<Record<RepeatMode, RepeatMode>> = {
+  off: 'song',
+  song: 'off',
+  all: 'off'
+};
 
 /** Options of a {@link Player}. */
 export interface PlayerOptions {
@@ -96,6 +118,27 @@ export interface PlayerOptions {
    * storage when absent.
    */
   storage?: PlaybackStorage | null;
+  /** The radio calls to make; the client's own radio API when absent. */
+  radioApi?: RadioApi;
+  /** The prewarmer the next radio item is named to. */
+  prewarm?: Pick<Prewarmer, 'focus'>;
+  /** The loaders that warm the next song's lyrics and cover. */
+  preload?: {
+    /**
+     * Warms one song's lyrics.
+     *
+     * @param id The song's client id.
+     * @returns Nothing.
+     */
+    lyrics(id: string): void;
+    /**
+     * Warms one cover image.
+     *
+     * @param coverArt The cover id.
+     * @returns Nothing.
+     */
+    cover(coverArt: string): void;
+  };
 }
 
 /** The client's player. */
@@ -110,6 +153,12 @@ export class Player {
   readonly client: string;
 
   readonly #api: VendorApi;
+  readonly #radioApi: RadioApi;
+  readonly #prewarm: Pick<Prewarmer, 'focus'>;
+  readonly #preload: {
+    lyrics(id: string): void;
+    cover(coverArt: string): void;
+  };
   readonly #toasts: ToastStore;
   readonly #availability: AvailabilityStore;
   readonly #storage: PlaybackStorage | null;
@@ -175,6 +224,18 @@ export class Player {
   /** Whether a restore is replacing the state, so nothing is written yet. */
   #restoring = false;
 
+  /** Bumped whenever the active station ends or is replaced. */
+  #radioGeneration = 0;
+
+  /** The refill or autoplay request in flight, or `null`. */
+  #radioRequest: Promise<void> | null = null;
+
+  /** Whether a refill failure was already shown for the active station. */
+  #radioFailedNotified = false;
+
+  /** The last queue item id autoplay found nothing for. */
+  #autoplayFailedFor: string | null = null;
+
   /** Whether playback is running. */
   playing = $state(false);
 
@@ -208,6 +269,21 @@ export class Player {
    */
   repeat = $state<RepeatMode>('off');
 
+  /** The active radio session, or `null` when no station is playing. */
+  radio = $state<RadioSession | null>(null);
+
+  /** Whether a refill or an autoplay start is in flight. */
+  radioBusy = $state(false);
+
+  /** Whether the listener pressed Next past the last loaded song while a refill runs. */
+  radioWaiting = $state(false);
+
+  /** The seed key a station is starting from, or `null` while nothing starts. */
+  radioStarting = $state<string | null>(null);
+
+  /** Whether Autoplay is on for the signed-in account. */
+  autoplay = $state(false);
+
   /**
    * Builds a player.
    *
@@ -218,6 +294,15 @@ export class Player {
     this.client = options.client ?? clientName();
     this.prefetch = new PrefetchTracker(this.client);
     this.#api = options.api ?? vendor;
+    this.#radioApi = options.radioApi ?? defaultRadioApi;
+    this.#prewarm = options.prewarm ?? prewarmer;
+    this.#preload = options.preload ?? {
+      lyrics: (id) => preloadLyrics(id),
+      cover: (coverArt) => {
+        imageLoader.load(coverArtUrl(coverArt, 600));
+        imageLoader.load(coverArtUrl(coverArt, 96));
+      }
+    };
     this.#toasts = options.toasts ?? toasts;
     this.#availability = options.availability ?? availability;
     this.#storage = options.storage === undefined ? playbackStorage() : options.storage;
@@ -234,7 +319,8 @@ export class Player {
     this.#acquire = new AcquireFlow({
       api: this.#api,
       onReady: (mode) => this.#onAcquired(mode),
-      onFailed: (message, details) => this.#toasts.push(message, 'error', details)
+      onFailed: (message, details) => this.#toasts.push(message, 'error', details),
+      onAbandoned: (acquisitionId, trackId) => this.#abandon(acquisitionId, trackId)
     });
     this.#saved = new SavedQueueSync({
       api: this.#api,
@@ -343,6 +429,16 @@ export class Player {
   }
 
   /**
+   * Whether the current song belongs to the active radio station.
+   *
+   * A station is in radio mode from its first song, and autoplay enters radio
+   * mode when its first appended song becomes current.
+   */
+  get radioMode(): boolean {
+    return this.radio !== null && this.queue.current?.radio === true;
+  }
+
+  /**
    * Sets the output volume, unmutes, and applies both to the element.
    *
    * @param volume The volume, from 0 to 1; values outside that range clamp.
@@ -365,6 +461,9 @@ export class Player {
 
   /** Shuffles the tracks after the current one, or restores their order. */
   toggleShuffle(): void {
+    if (this.radioMode) {
+      return;
+    }
     this.setShuffle(!this.queue.shuffle);
   }
 
@@ -432,6 +531,9 @@ export class Player {
    * @returns Nothing.
    */
   setShuffle(on: boolean): void {
+    if (this.radioMode && on) {
+      return;
+    }
     if (this.queue.shuffle === on) {
       return;
     }
@@ -442,14 +544,166 @@ export class Player {
     this.#saved.schedule();
   }
 
-  /** Moves to the next repeat mode: off, then all, then song, then off again. */
+  /**
+   * Moves to the next repeat mode.
+   *
+   * Outside radio mode the order is off, all, song, off. In radio mode `all`
+   * is skipped, so it cycles off and song only; cycling to `all` while queued
+   * autoplay items are waiting removes them and the station with them.
+   */
   cycleRepeat(): void {
-    this.repeat = REPEAT_CYCLE[this.repeat];
+    if (this.radioMode) {
+      this.repeat = RADIO_REPEAT_CYCLE[this.repeat];
+    } else {
+      const next = REPEAT_CYCLE[this.repeat];
+      this.repeat = next;
+      if (next === 'all' && this.radio?.kind === 'queue') {
+        this.stopRadio();
+      }
+    }
     this.#persistSettings();
+    this.#maintainRadio();
+  }
+
+  /**
+   * Applies the account's stored Autoplay choice without writing it back.
+   *
+   * Used when the layout reads the signed-in account's setting.
+   *
+   * @param on Whether Autoplay is on.
+   * @returns Nothing.
+   */
+  applyAutoplay(on: boolean): void {
+    this.autoplay = on;
+  }
+
+  /**
+   * Turns Autoplay on or off, optimistically saving the account setting.
+   *
+   * A refused save puts the previous value back and shows a toast. Turning it
+   * on prepares autoplay for a queue at its end; turning it off while a queue
+   * station is prepared removes those songs and ends the station.
+   *
+   * @param on Whether Autoplay is on.
+   * @returns Nothing, once the save answered.
+   */
+  async setAutoplay(on: boolean): Promise<void> {
+    if (this.autoplay === on) {
+      return;
+    }
+    const previous = this.autoplay;
+    this.autoplay = on;
+    const result = await writeAutoplay(on);
+    if (!result.ok) {
+      this.autoplay = previous;
+      this.#toasts.push(
+        result.message !== ''
+          ? `Could not change Autoplay: ${result.message}`
+          : 'Could not change Autoplay.',
+        'error'
+      );
+      return;
+    }
+    if (on) {
+      this.#maintainRadio();
+    } else if (this.radio?.kind === 'queue') {
+      this.stopRadio();
+    }
+  }
+
+  /**
+   * Starts a radio station and replaces the queue with its first songs.
+   *
+   * Shuffle is turned off and repeat set to off before the first song starts.
+   * A refused start leaves the current queue playing and shows a toast.
+   *
+   * @param seed The track, artist, album, playlist, genre or queue seed.
+   * @returns Nothing, once the station started or the failure was reported.
+   */
+  async startRadio(seed: RadioSeed): Promise<void> {
+    const key = seedKey(seed);
+    this.radioStarting = key;
+    try {
+      const started = await this.#radioApi.start(seed, [], undefined);
+      this.#radioGeneration += 1;
+      this.#radioRequest = null;
+      this.radioBusy = false;
+      this.radioWaiting = false;
+      this.#radioFailedNotified = false;
+      this.#autoplayFailedFor = null;
+      this.queue.setShuffle(false);
+      this.repeat = 'off';
+      this.#persistSettings();
+      const items = started.items.map((item) => ({ ...item, radio: true }));
+      this.queue.play(items, 0);
+      const session: RadioSession = {
+        id: started.id,
+        kind: started.kind,
+        title: started.title,
+        exhausted: false
+      };
+      if (started.seedId !== undefined) {
+        session.seedId = started.seedId;
+      }
+      if (started.genre !== undefined) {
+        session.genre = started.genre;
+      }
+      this.radio = session;
+      this.#resumed = null;
+      this.#beginCurrent();
+      this.#saved.schedule();
+      this.#persistPlayback();
+    } catch (error) {
+      const detail = error instanceof Error && error.message !== '' ? error.message : '';
+      this.#toasts.push(
+        detail !== '' ? `Could not start this radio: ${detail}` : 'Could not start this radio.',
+        'error'
+      );
+    } finally {
+      if (this.radioStarting === key) {
+        this.radioStarting = null;
+      }
+    }
+  }
+
+  /**
+   * Moves to a queue row and starts it, keeping the active station.
+   *
+   * @param index The row's position in the queue.
+   * @returns Nothing.
+   */
+  jump(index: number): void {
+    this.queue.jump(index);
+    this.#resumed = null;
+    this.#beginCurrent();
+    this.#declaration.schedule();
+    this.#saved.schedule();
+  }
+
+  /**
+   * Removes the upcoming radio songs and ends the station.
+   *
+   * The song that is playing keeps streaming.
+   *
+   * @returns Nothing.
+   */
+  stopRadio(): void {
+    this.queue.removeUpcomingRadio();
+    this.radio = null;
+    this.radioWaiting = false;
+    this.#radioGeneration += 1;
+    this.#radioRequest = null;
+    this.radioBusy = false;
+    this.#radioFailedNotified = false;
+    this.#persistPlayback();
+    this.#declaration.schedule();
+    this.#saved.schedule();
   }
 
   /**
    * Replaces the queue and starts playing one of its tracks.
+   *
+   * Starting any other playback ends the active radio station.
    *
    * @param items The tracks to play, in order.
    * @param startIndex The index to start at.
@@ -457,6 +711,13 @@ export class Player {
    */
   play(items: readonly QueueItem[], startIndex = 0): void {
     this.#resumed = null;
+    this.radio = null;
+    this.radioWaiting = false;
+    this.#radioGeneration += 1;
+    this.#radioRequest = null;
+    this.radioBusy = false;
+    this.#radioFailedNotified = false;
+    this.#autoplayFailedFor = null;
     this.queue.play(items, startIndex);
     this.#beginCurrent();
     this.#saved.schedule();
@@ -515,6 +776,15 @@ export class Player {
         this.queue.rewind();
         this.#beginCurrent();
         this.#saved.schedule();
+        return;
+      }
+      if (this.radioBusy || (this.radio !== null && !this.radio.exhausted)) {
+        if (this.radioWaiting) {
+          return;
+        }
+        this.radioWaiting = true;
+        this.#audioElement().pause();
+        this.#maintainRadio();
         return;
       }
       this.#audioElement().pause();
@@ -858,6 +1128,13 @@ export class Player {
     this.#streamGeneration += 1;
     this.streamFailure = false;
     this.playing = false;
+    this.#radioGeneration += 1;
+    this.#radioRequest = null;
+    this.radioBusy = false;
+    this.radioWaiting = false;
+    this.#radioFailedNotified = false;
+    this.#autoplayFailedFor = null;
+    this.radio = stored?.radio ?? null;
     if (stored === null) {
       this.queue.restore([], -1, null);
       this.positionSecs = 0;
@@ -895,7 +1172,8 @@ export class Player {
       items: this.queue.items,
       currentIndex: this.queue.currentIndex,
       positionSecs,
-      original: this.queue.originalItems === null ? null : [...this.queue.originalItems]
+      original: this.queue.originalItems === null ? null : [...this.queue.originalItems],
+      radio: this.radio
     });
     this.#persistedPositionSecs = positionSecs;
   }
@@ -920,33 +1198,271 @@ export class Player {
    */
   #beginCurrent(force = false): void {
     const item = this.queue.current;
+    if (this.#acquire.requestedId !== null && this.#acquire.requestedId !== item?.id) {
+      this.#acquire.leave();
+    }
     if (item === null) {
       this.#acquire.clear();
       this.#persistPlayback();
       return;
     }
+    let current = item;
+    if (item.radio === true) {
+      this.queue.reveal(this.queue.currentIndex);
+      if (this.queue.shuffle) {
+        this.queue.commitOrder();
+        this.#persistSettings();
+      }
+      current = this.queue.current ?? item;
+    }
     const resumed =
-      this.#resumed !== null && this.#resumed.itemId === item.id ? this.#resumed.positionSecs : 0;
+      this.#resumed !== null && this.#resumed.itemId === current.id
+        ? this.#resumed.positionSecs
+        : 0;
     this.#resumed = null;
-    const state = this.#availability.of(item);
+    const state = this.#availability.of(current);
     if (state === null || state === 'local' || state === 'cached') {
-      this.#start(item, resumed);
+      this.#start(current, resumed);
+    } else {
+      this.#element?.pause();
+      this.#loadedId = null;
+      this.#clearGrowing();
+      this.#timeBase = 0;
+      this.#fastStartId = null;
+      this.#handoffTrack = null;
+      this.#streamGeneration += 1;
+      this.streamFailure = false;
+      this.playing = false;
+      this.#media.syncState(false);
+      this.positionSecs = 0;
+      this.durationSecs = current.durationSecs ?? 0;
+      this.#persistPlayback(0);
+      void this.#acquire.request(current.id, force);
+    }
+    this.#maintainRadio();
+    this.#warmNext();
+  }
+
+  /**
+   * Tells the server an acquisition the listener left behind is no longer wanted.
+   *
+   * The current track and the track right after it are still wanted, so they
+   * are never abandoned.
+   *
+   * @param acquisitionId The acquisition's client id.
+   * @param trackId The track the acquisition was for.
+   * @returns Nothing.
+   */
+  #abandon(acquisitionId: string, trackId: string): void {
+    const currentId = this.queue.current?.id ?? null;
+    const nextId = this.queue.items[this.queue.currentIndex + 1]?.id ?? null;
+    if (trackId === currentId || trackId === nextId) {
       return;
     }
-    this.#element?.pause();
-    this.#loadedId = null;
-    this.#clearGrowing();
-    this.#timeBase = 0;
-    this.#fastStartId = null;
-    this.#handoffTrack = null;
-    this.#streamGeneration += 1;
-    this.streamFailure = false;
-    this.playing = false;
-    this.#media.syncState(false);
-    this.positionSecs = 0;
-    this.durationSecs = item.durationSecs ?? 0;
-    this.#persistPlayback(0);
-    void this.#acquire.request(item.id, force);
+    void this.#api.abandonAcquisition(acquisitionId).catch(() => undefined);
+  }
+
+  /**
+   * Warms the cover and lyrics of the item after the current one.
+   *
+   * A remote radio item is also named to the prewarmer, so skipping into it
+   * starts its quick-start source sooner.
+   *
+   * @returns Nothing.
+   */
+  #warmNext(): void {
+    const next = this.queue.items[this.queue.currentIndex + 1];
+    if (next === undefined) {
+      return;
+    }
+    this.#preload.lyrics(next.id);
+    if (next.coverArt !== null && next.coverArt !== undefined && next.coverArt !== '') {
+      this.#preload.cover(next.coverArt);
+    }
+    if (next.radio === true) {
+      const state = this.#availability.of(next);
+      if (state !== 'local' && state !== 'cached') {
+        this.#prewarm.focus(next.id);
+      }
+    }
+  }
+
+  /**
+   * Keeps the active station filled and prepares Autoplay at a queue's end.
+   *
+   * A station asks the server for another batch when fewer than
+   * {@link RADIO_LOOKAHEAD} radio items follow the current one. With no
+   * station running, Autoplay on and the last ordinary item current, it starts
+   * a queue-seeded station from the last songs.
+   *
+   * @returns Nothing.
+   */
+  #maintainRadio(): void {
+    const radio = this.radio;
+    if (radio !== null && !radio.exhausted && this.#radioRequest === null) {
+      const ahead = this.queue.items
+        .slice(this.queue.currentIndex + 1)
+        .filter((item) => item.radio === true).length;
+      if (ahead < RADIO_LOOKAHEAD) {
+        this.#refillRadio(radio);
+        return;
+      }
+    }
+    const current = this.queue.current;
+    if (
+      radio === null &&
+      this.autoplay &&
+      this.repeat !== 'all' &&
+      this.#radioRequest === null &&
+      current !== null &&
+      this.queue.currentIndex === this.queue.items.length - 1 &&
+      current.id !== this.#autoplayFailedFor
+    ) {
+      this.#startAutoplay(current);
+    }
+  }
+
+  /**
+   * Asks the server for the next batch of a running station.
+   *
+   * A batch appends hidden radio items. When the listener was waiting on Next
+   * past the last loaded item, the player advances once the batch lands. An
+   * empty batch marks the station exhausted; a missing session does the same
+   * silently, and any other failure shows one toast per station.
+   *
+   * @param session The station to refill.
+   * @returns Nothing.
+   */
+  #refillRadio(session: RadioSession): void {
+    const generation = this.#radioGeneration;
+    const exclude = this.queue.items.slice(-RADIO_EXCLUDE_LIMIT).map((item) => item.id);
+    this.radioBusy = true;
+    const request = (async () => {
+      try {
+        const items = await this.#radioApi.next(session.id, RADIO_BATCH, exclude);
+        if (generation !== this.#radioGeneration) {
+          return;
+        }
+        if (items.length === 0) {
+          if (this.radio !== null && this.radio.id === session.id) {
+            this.radio = { ...this.radio, exhausted: true };
+          }
+          const waiting = this.radioWaiting;
+          this.radioWaiting = false;
+          if (waiting) {
+            this.#audioElement().pause();
+          }
+          return;
+        }
+        this.queue.append(items.map((item) => ({ ...item, radio: true })));
+        this.#persistPlayback();
+        this.#declaration.schedule();
+        if (this.radioWaiting) {
+          this.radioWaiting = false;
+          if (this.queue.next() !== null) {
+            this.#beginCurrent();
+          }
+        }
+      } catch (error) {
+        if (generation !== this.#radioGeneration) {
+          return;
+        }
+        if (error instanceof RadioApiError && error.status === 404) {
+          if (this.radio !== null && this.radio.id === session.id) {
+            this.radio = { ...this.radio, exhausted: true };
+          }
+        } else if (!this.#radioFailedNotified) {
+          this.#radioFailedNotified = true;
+          this.#toasts.push('Could not find more songs for this station.', 'error');
+        }
+        const waiting = this.radioWaiting;
+        this.radioWaiting = false;
+        if (waiting) {
+          this.#audioElement().pause();
+        }
+      } finally {
+        if (generation === this.#radioGeneration) {
+          this.radioBusy = false;
+          this.#radioRequest = null;
+        }
+      }
+    })();
+    this.#radioRequest = request;
+  }
+
+  /**
+   * Starts an autoplay station from the end of the queue.
+   *
+   * The seed names the last {@link AUTOPLAY_SEEDS} queue tracks from the
+   * current one backwards, and the queue's last ids are excluded. Finding
+   * nothing is silent: playback then stops as an ordinary queue end does.
+   *
+   * @param last The last item of the queue.
+   * @returns Nothing.
+   */
+  #startAutoplay(last: QueueItem): void {
+    const generation = this.#radioGeneration;
+    const tracks = this.queue.items
+      .slice(-AUTOPLAY_SEEDS)
+      .reverse()
+      .map((item) => item.id);
+    const exclude = this.queue.items.slice(-RADIO_EXCLUDE_LIMIT).map((item) => item.id);
+    this.radioBusy = true;
+    const request = (async () => {
+      try {
+        const started = await this.#radioApi.start({ kind: 'queue', tracks }, exclude, undefined);
+        if (generation !== this.#radioGeneration) {
+          return;
+        }
+        if (started.items.length === 0) {
+          this.#autoplayFailedFor = last.id;
+          const waiting = this.radioWaiting;
+          this.radioWaiting = false;
+          if (waiting) {
+            this.#audioElement().pause();
+          }
+          return;
+        }
+        this.queue.append(started.items.map((item) => ({ ...item, radio: true })));
+        const session: RadioSession = {
+          id: started.id,
+          kind: started.kind,
+          title: started.title,
+          exhausted: false
+        };
+        if (started.seedId !== undefined) {
+          session.seedId = started.seedId;
+        }
+        if (started.genre !== undefined) {
+          session.genre = started.genre;
+        }
+        this.radio = session;
+        this.#persistPlayback();
+        this.#declaration.schedule();
+        if (this.radioWaiting) {
+          this.radioWaiting = false;
+          if (this.queue.next() !== null) {
+            this.#beginCurrent();
+          }
+        }
+      } catch {
+        if (generation !== this.#radioGeneration) {
+          return;
+        }
+        this.#autoplayFailedFor = last.id;
+        const waiting = this.radioWaiting;
+        this.radioWaiting = false;
+        if (waiting) {
+          this.#audioElement().pause();
+        }
+      } finally {
+        if (generation === this.#radioGeneration) {
+          this.radioBusy = false;
+          this.#radioRequest = null;
+        }
+      }
+    })();
+    this.#radioRequest = request;
   }
 
   /**
@@ -1003,7 +1519,11 @@ export class Player {
     this.#scrobbled = false;
     this.#startedAtMs = Date.now();
     this.streamFailure = false;
-    this.#acquire.clear();
+    if (growing === null) {
+      this.#acquire.clear();
+    } else {
+      this.#acquire.detach();
+    }
     this.positionSecs = positionSecs;
     this.durationSecs = item.durationSecs ?? 0;
     if (growingUrl !== null && growing !== null) {
@@ -1427,7 +1947,8 @@ export class Player {
       artist: entry.artist,
       album: entry.album,
       coverArt: entry.coverArt,
-      durationSecs: entry.duration
+      durationSecs: entry.duration,
+      availability: entry.hearthsound?.availability
     }));
     if (items.length === 0) {
       return;
@@ -1442,7 +1963,8 @@ export class Player {
         items,
         currentIndex,
         positionSecs: (saved.position ?? 0) / 1000,
-        original: null
+        original: null,
+        radio: null
       });
     } finally {
       this.#restoring = false;

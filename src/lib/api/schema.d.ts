@@ -1747,6 +1747,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/radio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts a radio station (`POST /api/v1/radio`).
+         * @description # Parameters
+         *
+         *     - `authed`: the listener.
+         *     - `state`: the shared services.
+         *     - `body`: the seed, excluded ids and optional count.
+         *
+         *     # Returns
+         *
+         *     The session id, title and first served items.
+         *
+         *     # Errors
+         *
+         *     Answers `invalid-request` (400) for an unknown seed kind, a missing seed
+         *     field, a wrong id prefix or a count outside 1..=25, `not-found` (404) when
+         *     the seed row does not exist, `radio-empty` (422) when discovery found
+         *     nothing, and `internal` when a read fails.
+         */
+        post: operations["start_radio"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/radio/stations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Lists Recommended Stations (`GET /api/v1/radio/stations`).
+         * @description # Parameters
+         *
+         *     - `authed`: the listener.
+         *     - `state`: the shared services.
+         *     - `query`: the optional limit.
+         *
+         *     # Returns
+         *
+         *     The artist and genre stations built from recent listening.
+         *
+         *     # Errors
+         *
+         *     Answers `unauthenticated` without credentials and `internal` when a read
+         *     fails.
+         */
+        get: operations["list_radio_stations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/radio/{id}/tracks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Serves the next batch of an existing station
+         *     (`POST /api/v1/radio/{id}/tracks`).
+         * @description # Parameters
+         *
+         *     - `authed`: the listener.
+         *     - `state`: the shared services.
+         *     - `id`: the session client id (`rs_...`).
+         *     - `body`: the optional count and excluded ids.
+         *
+         *     # Returns
+         *
+         *     The next items, possibly empty when the station is exhausted.
+         *
+         *     # Errors
+         *
+         *     Answers `invalid-request` (400) for a count outside 1..=25, `not-found`
+         *     (404) for an unknown, foreign or expired session, and `internal` when a
+         *     read fails.
+         */
+        post: operations["next_radio_tracks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/search": {
         parameters: {
             query?: never;
@@ -2983,6 +3087,82 @@ export interface components {
              * @description How many acquisitions the account may start in 24 hours.
              */
             acquisitionsPerDay?: number | null;
+        };
+        /** @description One batch of tracks for an existing station. */
+        RadioBatchView: {
+            /** @description The next tracks; empty means the station is exhausted. */
+            items: components["schemas"]["QueueItemView"][];
+        };
+        /** @description The body of `POST /api/v1/radio/{id}/tracks`. */
+        RadioNextRequest: {
+            /**
+             * Format: int32
+             * @description Tracks to return; 1 to 25, absent returns the default batch.
+             */
+            count?: number | null;
+            /** @description Client track ids to exclude. */
+            exclude?: string[];
+        };
+        /** @description The seed named by a radio start request. */
+        RadioSeedRequest: {
+            /** @description The genre name for the genre kind. */
+            genre?: string | null;
+            /** @description The seed's client id for the track, artist, album and playlist kinds. */
+            id?: string | null;
+            /**
+             * @description The seed kind: `track`, `artist`, `album`, `playlist`, `genre` or
+             *     `queue`.
+             */
+            kind: string;
+            /** @description The track client ids for the queue kind. */
+            tracks?: string[] | null;
+        };
+        /** @description The request body of `POST /api/v1/radio`. */
+        RadioStartRequest: {
+            /**
+             * Format: int32
+             * @description Tracks to return; 1 to 25, absent returns the station's first batch.
+             */
+            count?: number | null;
+            /** @description Client track ids to exclude, for example the current queue. */
+            exclude?: string[];
+            /** @description The seed the station starts from. */
+            seed: components["schemas"]["RadioSeedRequest"];
+        };
+        /** @description The Recommended Stations answer. */
+        RadioStationList: {
+            /** @description The stations, interleaved artist and genre. */
+            stations: components["schemas"]["RadioStationView"][];
+        };
+        /** @description One Recommended Stations card. */
+        RadioStationView: {
+            /** @description Up to four album client ids for the cover mosaic. */
+            covers: string[];
+            /** @description The folded genre name for a genre station; `null` for an artist. */
+            genre?: string | null;
+            /** @description The artist client id for an artist station; `null` for a genre. */
+            id?: string | null;
+            /** @description `artist` or `genre`. */
+            kind: string;
+            /** @description The subtitle naming the similar or most played artists. */
+            subtitle: string;
+            /** @description The station title. */
+            title: string;
+        };
+        /** @description A started or loaded radio station. */
+        RadioView: {
+            /** @description The folded genre name for a genre seed; `null` otherwise. */
+            genre?: string | null;
+            /** @description The session's client id (`rs_...`). */
+            id: string;
+            /** @description The served tracks in order. */
+            items: components["schemas"]["QueueItemView"][];
+            /** @description The seed kind. */
+            kind: string;
+            /** @description The seed's client id for an id seed; `null` for a genre or queue seed. */
+            seedId?: string | null;
+            /** @description The station title. */
+            title: string;
         };
         /** @description What one refresh request queued. */
         RefreshView: {
@@ -6323,6 +6503,152 @@ export interface operations {
                 };
             };
             /** @description The playlist, or a collection in the source, is unknown to the caller */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    start_radio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RadioStartRequest"];
+            };
+        };
+        responses: {
+            /** @description The started station and its first items */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RadioView"];
+                };
+            };
+            /** @description An invalid seed or count */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description The seed row does not exist */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No similar music was found */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    list_radio_stations: {
+        parameters: {
+            query?: {
+                /** @description Maximum stations to return, clamped to 1..=24; absent returns 12 */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The recommended stations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RadioStationList"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    next_radio_tracks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The radio session's client id */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RadioNextRequest"];
+            };
+        };
+        responses: {
+            /** @description The next batch of items */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RadioBatchView"];
+                };
+            };
+            /** @description An invalid count */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No valid credential */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description No such session belongs to the caller */
             404: {
                 headers: {
                     [name: string]: unknown;

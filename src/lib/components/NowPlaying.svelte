@@ -29,20 +29,23 @@
   import FeedbackControls from '#lib/library/FeedbackControls.svelte';
   import PlaylistDialog from '#lib/library/PlaylistDialog.svelte';
   import type { FeedbackEntity } from '#lib/library/feedback';
-  import { navigate } from '#lib/navigation';
+  import { navigate, routeHref } from '#lib/navigation';
   import { albumHref, artistHref } from '#lib/paths';
   import { fetchView, playDisc } from '#lib/player/fetch';
+  import { forgetLyrics, loadLyrics } from '#lib/player/lyrics-cache';
   import type { Lyrics } from '#lib/player/lyrics.svelte';
   import { nowPlaying } from '#lib/player/now-playing.svelte';
   import { player } from '#lib/player/player.svelte';
   import { qualityLabel } from '#lib/player/quality';
   import { hasAcquisitionSource } from '#lib/player/source';
+  import { startStation } from '#lib/radio/start';
   import { events } from '#lib/stores/events.svelte';
   import { session } from '#lib/stores/session.svelte';
   import { toasts } from '#lib/stores/toasts.svelte';
   import { libraryApi } from '#lib/subsonic/library';
   import type { Playlist } from '#lib/subsonic/types';
   import Button from '#lib/ui/Button.svelte';
+  import Icon from '#lib/ui/Icon.svelte';
   import Menu from '#lib/ui/Menu.svelte';
   import MenuItem from '#lib/ui/MenuItem.svelte';
   import MenuSeparator from '#lib/ui/MenuSeparator.svelte';
@@ -73,7 +76,11 @@
    * the previous song's lyrics never show against the new one.
    */
   let lyrics = $state<Lyrics | null>(null);
+  /** Whether the current song's lyrics request is still pending. */
+  let lyricsLoading = $state(false);
   let lyricsGeneration = 0;
+  /** The song the lyrics state belongs to, so a same-song refetch keeps it. */
+  let lyricsSongId: string | undefined;
   /** Which tab of the right panel shows. */
   let view = $state('lyrics');
   const current = $derived(player.queue.current);
@@ -95,9 +102,27 @@
       player.fetchProgress,
       player.failureReason,
       player.streamFailure,
-      hasAcquisitionSource(session.systemInfo)
+      hasAcquisitionSource(session.systemInfo),
+      player.radioWaiting
     )
   );
+  /** The seed page a radio context line links to, when the seed has one. */
+  const radioLink = $derived.by(() => {
+    const radio = player.radio;
+    if (current?.radio !== true || radio === null) {
+      return undefined;
+    }
+    if (radio.kind === 'artist' && radio.seedId !== undefined) {
+      return artistHref(radio.seedId);
+    }
+    if (radio.kind === 'album' && radio.seedId !== undefined) {
+      return albumHref(radio.seedId);
+    }
+    if (radio.kind === 'playlist' && radio.seedId !== undefined) {
+      return `/playlist/${encodeURIComponent(radio.seedId)}`;
+    }
+    return undefined;
+  });
   const disc = $derived(playDisc(fetchState, player.playing));
   const reason = $derived(
     failureSentence(player.failureReason, { playFailed: player.streamFailure })
@@ -159,19 +184,26 @@
     const generation = (lyricsGeneration += 1);
     if (id === undefined) {
       lyrics = null;
+      lyricsLoading = false;
+      lyricsSongId = undefined;
       return;
     }
-    lyrics = null;
-    void libraryApi
-      .lyrics(id)
+    if (id !== lyricsSongId) {
+      lyricsSongId = id;
+      lyrics = null;
+    }
+    lyricsLoading = true;
+    void loadLyrics(id)
       .then((result) => {
         if (generation === lyricsGeneration) {
           lyrics = result;
+          lyricsLoading = false;
         }
       })
       .catch(() => {
         if (generation === lyricsGeneration) {
           lyrics = null;
+          lyricsLoading = false;
         }
       });
   });
@@ -180,6 +212,9 @@
     root?.querySelector<HTMLButtonElement>('.hs-now-playing__close')?.focus();
     const offUpgraded = events.on('track.upgraded', (event) => {
       if (event.data.trackId === current?.id) {
+        if (current?.id !== undefined) {
+          forgetLyrics(current.id);
+        }
         qualityVersion += 1;
       }
     });
@@ -188,6 +223,9 @@
         event.data.trackId === current?.id &&
         (event.data.availability === 'local' || event.data.availability === 'cached')
       ) {
+        if (current?.id !== undefined) {
+          forgetLyrics(current.id);
+        }
         qualityVersion += 1;
       }
     });
@@ -305,10 +343,30 @@
   {#if current !== null}
     <div class="hs-now-playing__left">
       <span class="hs-now-playing__cover">
-        <CoverArt coverArt={current.coverArt} icon="adwaita-song" size={600} />
+        <CoverArt coverArt={current.coverArt} icon="adwaita-song" size={600} priority />
       </span>
 
       <div class="hs-now-playing__details">
+        {#if current.radio === true && player.radio !== null}
+          {#if radioLink !== undefined}
+            <a
+              class="hs-now-playing__context"
+              href={routeHref(radioLink)}
+              onclick={(event) => {
+                event.preventDefault();
+                leave(radioLink);
+              }}
+            >
+              <Icon name="custom-radio" size={14} />
+              <span>{player.radio.title}</span>
+            </a>
+          {:else}
+            <p class="hs-now-playing__context">
+              <Icon name="custom-radio" size={14} />
+              <span>{player.radio.title}</span>
+            </p>
+          {/if}
+        {/if}
         <div class="now-playing__title-row">
           <h1 id={titleId} class="hs-now-playing__title">{current.title}</h1>
           {#if fetchState.pill !== null && fetchState.failed}
@@ -349,6 +407,11 @@
             <FeedbackControls {entity} variant="stars" menuItem />
           </div>
           <MenuSeparator />
+          <MenuItem
+            label="Start Radio"
+            icon="custom-radio"
+            onselect={() => void startStation({ kind: 'track', id: current.id })}
+          />
           <AddToPlaylist songId={current.id} onnew={() => (creating = true)} />
           <MenuItem
             label="Go to Album"
@@ -395,6 +458,7 @@
           icon="adwaita-shuffle"
           label={player.shuffle ? 'Shuffle On' : 'Shuffle Off'}
           pressed={player.shuffle}
+          disabled={player.radioMode}
           onclick={() => player.toggleShuffle()}
         />
         <Button
@@ -428,13 +492,18 @@
     </div>
 
     <div class="hs-now-playing__right">
-      {#if lyrics !== null}
+      {#if lyrics !== null || lyricsLoading}
         <div class="hs-now-playing__switch">
           <Segmented label="Lyrics or queue" segments={LYRICS_QUEUE} bind:value={view} flush />
         </div>
       {/if}
-      {#if lyrics !== null && view === 'lyrics'}
+      {#if view === 'lyrics' && lyrics !== null}
         <LyricsPanel {lyrics} {positionMs} />
+      {:else if view === 'lyrics' && lyricsLoading}
+        <div class="hs-now-playing__lyrics-loading">
+          <span class="hs-spinner"></span>
+          <span class="hs-visually-hidden" role="status">Loading lyrics...</span>
+        </div>
       {:else}
         <QueuePanel />
       {/if}

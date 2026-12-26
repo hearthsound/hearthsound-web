@@ -3,6 +3,9 @@
  */
 import type { AudioLike } from '#lib/player/audio';
 import type { Crossfader } from '#lib/player/crossfade';
+import type { QueueItem } from '#lib/player/queue.svelte';
+import type { RadioSeed } from '#lib/player/radio';
+import type { RadioApi, RadioStart, RadioStationView } from '#lib/radio/api';
 import type { PlaybackReport, PrewarmScope, VendorApi } from '#lib/subsonic/vendor';
 import type { AcquisitionEntry, AvailabilityEntry, PlayQueue, Priority } from '#lib/subsonic/types';
 
@@ -318,6 +321,102 @@ export class FakeVendor implements VendorApi {
    */
   async prewarm(ids: readonly string[], scope: PrewarmScope): Promise<void> {
     this.prewarms.push({ ids: [...ids], scope });
+  }
+
+  /** The acquisition ids the client abandoned. */
+  abandoned: string[] = [];
+
+  /**
+   * Records one abandoned acquisition.
+   *
+   * @param id The acquisition's client id.
+   * @returns Nothing.
+   */
+  async abandonAcquisition(id: string): Promise<void> {
+    this.abandoned.push(id);
+  }
+}
+
+/** The radio calls a test scripts and inspects. */
+export class FakeRadioApi implements RadioApi {
+  /** Every start request, in call order. */
+  starts: { seed: RadioSeed; exclude: string[]; count?: number }[] = [];
+
+  /** Every next-batch request, in call order. */
+  nexts: { id: string; count: number; exclude: string[] }[] = [];
+
+  /** Every station list limit, in call order. */
+  stationLimits: number[] = [];
+
+  /** The answer `start` gives; a default station when absent. */
+  startResult: RadioStart | null = null;
+
+  /** The answers `next` gives, one per call; an empty batch when none is left. */
+  nextResults: QueueItem[][] = [];
+
+  /** The answer `stations` gives. */
+  stationsResult: RadioStationView[] = [];
+
+  /** The error `start` throws, when a test sets one. */
+  startFailure: unknown = null;
+
+  /** The error `next` throws, when a test sets one. */
+  nextFailure: unknown = null;
+
+  /** The error `stations` throws, when a test sets one. */
+  stationsFailure: unknown = null;
+
+  /**
+   * Records one start request and answers with the scripted station.
+   *
+   * @param seed The seed to start from.
+   * @param exclude Track ids to exclude.
+   * @param count How many tracks to ask for.
+   * @returns The scripted station.
+   */
+  async start(seed: RadioSeed, exclude: readonly string[], count?: number): Promise<RadioStart> {
+    this.starts.push({ seed, exclude: [...exclude], ...(count === undefined ? {} : { count }) });
+    if (this.startFailure !== null) {
+      throw this.startFailure;
+    }
+    return (
+      this.startResult ?? {
+        id: 'rs_1',
+        kind: seed.kind,
+        title: 'Radio',
+        items: []
+      }
+    );
+  }
+
+  /**
+   * Records one next-batch request and answers with the next scripted batch.
+   *
+   * @param id The session's client id.
+   * @param count How many tracks to ask for.
+   * @param exclude Track ids to exclude.
+   * @returns The next track batch.
+   */
+  async next(id: string, count: number, exclude: readonly string[]): Promise<QueueItem[]> {
+    this.nexts.push({ id, count, exclude: [...exclude] });
+    if (this.nextFailure !== null) {
+      throw this.nextFailure;
+    }
+    return this.nextResults.shift() ?? [];
+  }
+
+  /**
+   * Records one station-list request.
+   *
+   * @param limit How many stations to ask for.
+   * @returns The scripted stations.
+   */
+  async stations(limit: number): Promise<RadioStationView[]> {
+    this.stationLimits.push(limit);
+    if (this.stationsFailure !== null) {
+      throw this.stationsFailure;
+    }
+    return this.stationsResult;
   }
 }
 

@@ -89,7 +89,8 @@ export class SavedQueueSync {
       items: [...source.items],
       currentIndex: source.currentIndex,
       positionSecs: source.positionSecs,
-      original: source.original === null ? null : [...source.original]
+      original: source.original === null ? null : [...source.original],
+      radio: null
     });
     const ids = saved.items.map((item) => item.id);
     const current = saved.items[saved.currentIndex]?.id ?? null;

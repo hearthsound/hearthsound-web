@@ -3,7 +3,7 @@
  *
  * `/` draws the Home page instead of redirecting to Albums: the "Home" title,
  * the sections that hold something and their full-list links. Customize Home
- * is reached from the account row menu, keeps the 13 sections in one group and
+ * is reached from the account row menu, keeps the 14 sections in one group and
  * stores a switch across a reload. Hiding every section leaves the
  * "Nothing to Show Yet" status page.
  */
@@ -24,8 +24,8 @@ test('Home stays inside the window with every section and loads placeholders', a
   await page.getByRole('menuitem', { name: 'Customize Home', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Customize Home' });
   const switches = dialog.getByRole('switch');
-  await expect(switches).toHaveCount(13);
-  for (let index = 0; index < 13; index += 1) {
+  await expect(switches).toHaveCount(14);
+  for (let index = 0; index < 14; index += 1) {
     const control = switches.nth(index);
     if ((await control.getAttribute('aria-checked')) !== 'true') {
       await control.click();
@@ -132,10 +132,10 @@ test('Home draws its shelves and keeps the customisation', async ({ page, contex
   await page.getByRole('menuitem', { name: 'Customize Home', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Customize Home' });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole('switch')).toHaveCount(13);
+  await expect(dialog.getByRole('switch')).toHaveCount(14);
   await expect(
     dialog.getByText('Shown when it has something to show', { exact: true })
-  ).toHaveCount(4);
+  ).toHaveCount(5);
 
   const mostPlayed = dialog.getByRole('switch', { name: 'Most Played', exact: true });
   await expect(mostPlayed).toHaveAttribute('aria-checked', 'false');

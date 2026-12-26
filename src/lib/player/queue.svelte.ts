@@ -22,6 +22,7 @@
  * reason, and a restore that parses the two lists separately would break all
  * three.
  */
+import type { Availability } from '#lib/subsonic/types';
 
 /** One track of the queue, with what the player needs to stream it. */
 export interface QueueItem {
@@ -49,6 +50,12 @@ export interface QueueItem {
   disliked?: boolean;
   /** The caller's rating, 1 to 5, as the list it came from reported. */
   rating?: number;
+  /** The availability the item's list reported, when it carried one. */
+  availability?: Availability;
+  /** Whether the station served this item. */
+  radio?: boolean;
+  /** Whether a radio item has been current at some point, so it stays shown. */
+  revealed?: boolean;
 }
 
 /** The position after which going back restarts the track instead. */
@@ -170,12 +177,87 @@ export class QueueStore {
   #shuffleAroundCurrent(): void {
     const current = this.current;
     const rest = this.items.filter((_, index) => index !== this.currentIndex);
-    for (let index = rest.length - 1; index > 0; index -= 1) {
+    const plain = rest.filter((item) => item.radio !== true);
+    const radio = rest.filter((item) => item.radio === true);
+    for (let index = plain.length - 1; index > 0; index -= 1) {
       const swap = Math.floor(Math.random() * (index + 1));
-      [rest[index], rest[swap]] = [rest[swap], rest[index]];
+      [plain[index], plain[swap]] = [plain[swap], plain[index]];
     }
-    this.items = current === null ? rest : [current, ...rest];
+    this.items = current === null ? [...plain, ...radio] : [current, ...plain, ...radio];
     this.currentIndex = current === null ? -1 : 0;
+  }
+
+  /**
+   * Removes the upcoming radio items.
+   *
+   * The current track and the tracks before it stay, and every radio item
+   * after the current one leaves the queue and the remembered shuffle order.
+   *
+   * @returns Nothing.
+   */
+  removeUpcomingRadio(): void {
+    const removed: QueueItem[] = [];
+    const kept = this.items.filter((item, index) => {
+      if (index > this.currentIndex && item.radio === true) {
+        removed.push(item);
+        return false;
+      }
+      return true;
+    });
+    this.items = kept;
+    if (this.#original !== null) {
+      this.#original = this.#original.filter((entry) => !removed.includes(entry));
+    }
+  }
+
+  /**
+   * Marks a radio item as revealed.
+   *
+   * The item keeps its place and is replaced by a copy with `revealed: true`
+   * in both the queue and the remembered shuffle order, so it stays visible
+   * after the player moves past it.
+   *
+   * @param index The item's position in the queue.
+   * @returns Nothing.
+   */
+  reveal(index: number): void {
+    const item = this.items[index];
+    if (item === undefined || item.revealed === true) {
+      return;
+    }
+    const revealed: QueueItem = { ...item, revealed: true };
+    const items = [...this.items];
+    items[index] = revealed;
+    this.items = items;
+    if (this.#original !== null) {
+      this.#original = this.#original.map((entry) => (entry === item ? revealed : entry));
+    }
+  }
+
+  /**
+   * Moves the current position to a row without starting anything.
+   *
+   * @param index The row to make current; an out-of-range index is ignored.
+   * @returns Nothing.
+   */
+  jump(index: number): void {
+    if (index < 0 || index >= this.items.length) {
+      return;
+    }
+    this.currentIndex = index;
+  }
+
+  /**
+   * Keeps the shuffled order as the real order and turns shuffle off.
+   *
+   * Nothing moves: the current item stays where it is and the following items
+   * keep the order they are in.
+   *
+   * @returns Nothing.
+   */
+  commitOrder(): void {
+    this.shuffle = false;
+    this.#original = null;
   }
 
   /**

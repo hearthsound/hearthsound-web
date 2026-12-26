@@ -33,7 +33,7 @@ vi.stubGlobal(
 );
 
 /** A section with nothing in it. */
-const EMPTY = { albums: [], artists: [], songs: [], playlists: [] };
+const EMPTY = { albums: [], artists: [], songs: [], playlists: [], stations: [] };
 
 /** Recently Added with one album. */
 const WITH_ALBUM = {

@@ -100,6 +100,16 @@ export interface VendorApi {
    * @returns Nothing, once the server queued the searches.
    */
   prewarm(ids: readonly string[], scope: PrewarmScope): Promise<void>;
+  /**
+   * Tells the server the listener left an acquisition behind.
+   *
+   * The server cancels it unless the track is pinned, is past half its
+   * download, or was requested by another account.
+   *
+   * @param id The acquisition's client id.
+   * @returns Nothing, once the server answered.
+   */
+  abandonAcquisition(id: string): Promise<void>;
 }
 
 /** Why a client names tracks to prewarm: pointed at, or shown in a list. */
@@ -161,5 +171,8 @@ export const vendor: VendorApi = {
   },
   async prewarm(ids, scope) {
     await subsonic.post('hsPrewarm', { id: [...ids], scope });
+  },
+  async abandonAcquisition(id) {
+    await subsonic.post('hsAbandonAcquisition', { id });
   }
 };

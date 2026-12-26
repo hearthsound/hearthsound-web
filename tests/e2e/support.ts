@@ -51,6 +51,10 @@ export interface ScrobbleFixtureConfig {
   similarTracks: ScrobbleSuggestedTrack[];
   /** The artists a similarity query suggests. */
   similarArtists: { name: string }[];
+  /** The tracks a genre query suggests. */
+  genreTracks: ScrobbleSuggestedTrack[];
+  /** The artists a genre query suggests. */
+  genreArtists: { name: string; ids?: { namespace: string; value: string }[] }[];
   /** The tracks an artist's popularity query suggests. */
   topTracks: ScrobbleSuggestedTrack[];
   /** The tracks recommended to the listener. */

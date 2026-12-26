@@ -16,7 +16,7 @@ const viewItem = {
   album: 'Record',
   duration: 217,
   coverArt: 'co_1',
-  availability: 'available',
+  availability: 'local',
   rating: 4,
   liked: true,
   disliked: false
@@ -55,7 +55,8 @@ describe('collection queue', () => {
           durationSecs: 217,
           liked: true,
           disliked: false,
-          rating: 4
+          rating: 4,
+          availability: 'local'
         }
       ],
       startIndex: 0

@@ -4,17 +4,18 @@
  * The list is the p07 order: the eight sections shown by default first, then
  * Most Played, Highest Rated, Random Albums, Liked Songs and Random Songs
  * (`layouts.md` 12.2). "Playing Now" is not among them: privacy-scope-2 removed
- * it from Home and from the Customize Home list, leaving 13 sections.
+ * it from Home and from the Customize Home list, leaving 13 sections;
+ * Recommended Stations brings the count to 14.
  *
- * Each section's id names its full-list page at `/home/<section-id>` (E8). Three
- * Discovery sections - Recommended Albums, Because You Listen to and Generated
- * Playlists - are filled by the listening services the reader linked. Mood
- * Playlists has no data source, so it renders nothing while it keeps its place
- * in the list and its row in the dialog.
+ * Each section's id names its full-list page at `/home/<section-id>` (E8). The
+ * Discovery sections - Recommended Albums, Recommended Stations, Because You
+ * Listen to and Generated Playlists - are filled by the listening services and
+ * the listener's plays. Mood Playlists has no data source, so it renders
+ * nothing while it keeps its place in the list and its row in the dialog.
  */
 
 /** What one section shows. */
-export type HomeSectionKind = 'album' | 'artist' | 'playlist' | 'song';
+export type HomeSectionKind = 'album' | 'artist' | 'playlist' | 'song' | 'station';
 
 /** One section of the Home page. */
 export interface HomeSection {
@@ -30,7 +31,7 @@ export interface HomeSection {
   discovery: boolean;
 }
 
-/** The 13 sections in the p07 order. */
+/** The 14 sections in the p07 order. */
 export const HOME_SECTIONS: readonly HomeSection[] = [
   {
     id: 'recently-played',
@@ -43,6 +44,13 @@ export const HOME_SECTIONS: readonly HomeSection[] = [
     id: 'recommended-albums',
     title: 'Recommended Albums',
     kind: 'album',
+    defaultOn: true,
+    discovery: true
+  },
+  {
+    id: 'recommended-stations',
+    title: 'Recommended Stations',
+    kind: 'station',
     defaultOn: true,
     discovery: true
   },

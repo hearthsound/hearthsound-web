@@ -16,6 +16,11 @@
  * keeps its placeholder. Both kinds of memory live in `sessionStorage` when it
  * is available, which is what carries them across a page load; without it they
  * last as long as this document.
+ *
+ * A load can ask to go first. The now-playing cover and the player bar covers
+ * carry the track that is playing or being fetched, so their load is put at
+ * the head of the queue instead of waiting behind a grid of row thumbnails; it
+ * still waits for a free slot before it starts.
  */
 
 /** How many images one page loads at once. */
@@ -62,9 +67,10 @@ export interface ImageLoader {
    * Queues an image.
    *
    * @param url The image URL.
+   * @param options `first: true` puts the request at the head of the queue.
    * @returns The load, whose promise settles when the image loaded or failed.
    */
-  load(url: string): ImageLoad;
+  load(url: string, options?: { first?: boolean }): ImageLoad;
   /**
    * Reports whether an image already loaded in this session.
    *
@@ -328,7 +334,7 @@ export function createImageLoader(max: number, options: ImageLoaderOptions = {})
       rememberFailure(url);
     },
 
-    load(url: string): ImageLoad {
+    load(url: string, options: { first?: boolean } = {}): ImageLoad {
       if (loaded.has(url)) {
         return { done: Promise.resolve(true), cancel() {} };
       }
@@ -393,7 +399,11 @@ export function createImageLoader(max: number, options: ImageLoaderOptions = {})
           abort();
         }
       };
-      queue.push(entry);
+      if (options.first === true) {
+        queue.unshift(entry);
+      } else {
+        queue.push(entry);
+      }
       pump();
       return {
         done: promise,

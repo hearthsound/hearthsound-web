@@ -289,4 +289,18 @@ describe('a cover the server refused for now', () => {
     await expect(load.done).resolves.toBe(false);
     expect(gate.created).toHaveLength(1);
   });
+
+  it('starts a priority load before earlier queued loads', async () => {
+    const gate = harness(1);
+    gate.loader.load('in-flight');
+    gate.loader.load('queued');
+    const priority = gate.loader.load('cover', { first: true });
+
+    gate.settle(0);
+    expect(gate.created).toHaveLength(2);
+    expect(gate.created[1].src).toBe('cover');
+
+    gate.settle(1);
+    await expect(priority.done).resolves.toBe(true);
+  });
 });

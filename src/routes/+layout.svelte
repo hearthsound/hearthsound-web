@@ -63,7 +63,7 @@
   import { nowPlaying } from '#lib/player/now-playing.svelte';
   import { player } from '#lib/player/player.svelte';
   import { prewarmer } from '#lib/player/prewarm';
-  import { readPrewarmLists } from '#lib/account/playback';
+  import { readAutoplay, readPrewarmLists } from '#lib/account/playback';
   import { appearance } from '#lib/stores/appearance.svelte';
   import { connection } from '#lib/stores/connection.svelte';
   import { entities } from '#lib/stores/entities';
@@ -189,10 +189,16 @@
         entities.clear();
         membership.reset();
         prewarmer.setLists(false);
+        player.applyAutoplay(false);
         if (id !== null) {
           void readPrewarmLists().then((result) => {
             if (result.ok && session.user?.id === id) {
               prewarmer.setLists(result.value);
+            }
+          });
+          void readAutoplay().then((result) => {
+            if (result.ok && session.user?.id === id) {
+              player.applyAutoplay(result.value);
             }
           });
         }

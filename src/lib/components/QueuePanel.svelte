@@ -1,10 +1,18 @@
 <!--
   The queue panel of the now-playing view (p19-r1, p19b).
 
-  One row per queued track: the played rows dim, the playing row marks itself
-  current and shows the equaliser, and an upcoming row carries the k10 pill of
-  what the scheduler is doing with it. A press anywhere in a row plays that
-  row, on the text and the artwork alike (row-click).
+  A pinned bar at the top holds the Autoplay switch and, while a user-started
+  station is active, Stop Radio. Below it, one row per visible queued track:
+  the played rows dim, the playing row marks itself current and shows the
+  equaliser, and an upcoming row carries the k10 pill of what the scheduler is
+  doing with it. A press anywhere in a row makes it current, on the text and
+  the artwork alike (row-click).
+
+  Future radio songs stay hidden until they play, so the list shows the played
+  and revealed ones; a radio station gets its heading above its first visible
+  row, and one note after the list explains the station or autoplay state.
+  While the listener waits on Next for more songs, one skeleton row follows
+  the current row with a visually hidden status.
 -->
 <script lang="ts">
   import CoverArt from '#lib/components/CoverArt.svelte';
@@ -14,16 +22,21 @@
   import { prewarmer } from '#lib/player/prewarm';
   import { availability } from '#lib/stores/availability.svelte';
   import type { QueueItem } from '#lib/player/queue.svelte';
+  import Button from '#lib/ui/Button.svelte';
   import Icon from '#lib/ui/Icon.svelte';
   import Pill from '#lib/ui/Pill.svelte';
+  import Skeleton from '#lib/ui/Skeleton.svelte';
+  import Switch from '#lib/ui/Switch.svelte';
+
+  const autoplayNoteId = $props.id();
 
   /**
-   * Plays one row of the queue from the start.
+   * Plays one row of the queue from the start, keeping the active station.
    *
    * @param index The row's position in the queue.
    */
   function playRow(index: number): void {
-    player.play(player.queue.items, index);
+    player.jump(index);
   }
 
   /**
@@ -51,22 +64,79 @@
     );
   }
 
-  // For a listener who prepares whole lists, the upcoming remote rows are
-  // named to the server, which finds their quick-start sources before anyone
-  // presses one; the prewarmer ignores them otherwise.
+  /** The rows the queue draws: played, current and revealed items stay visible. */
+  const visible = $derived.by(() => {
+    const currentIndex = player.queue.currentIndex;
+    return player.queue.items
+      .map((item, index) => ({ item, index }))
+      .filter(
+        ({ item, index }) => item.radio !== true || index <= currentIndex || item.revealed === true
+      );
+  });
+
+  /** Whether any future radio item is still hidden. */
+  const hiddenRemaining = $derived.by(() =>
+    player.queue.items.some(
+      (item, index) =>
+        index > player.queue.currentIndex && item.radio === true && item.revealed !== true
+    )
+  );
+
+  /** The one note shown after the list, or `null` when none applies. */
+  const note = $derived.by(() => {
+    const radio = player.radio;
+    if (radio?.exhausted === true && !hiddenRemaining) {
+      return 'This station has no more songs.';
+    }
+    if (radio?.kind === 'queue' && !player.radioMode) {
+      return 'Autoplay will keep playing similar songs after this.';
+    }
+    if (player.radioMode) {
+      return 'Songs from this station appear here as they play.';
+    }
+    if (player.autoplay && player.repeat === 'all' && radio === null) {
+      return 'Autoplay starts when Repeat is off.';
+    }
+    return null;
+  });
+
+  // For a listener who prepares whole lists, the upcoming visible remote rows
+  // are named to the server, which finds their quick-start sources before
+  // anyone presses one; hidden radio rows are warmed by the player itself.
   $effect(() => {
+    const currentIndex = player.queue.currentIndex;
     prewarmer.view(
       player.queue.items
-        .slice(player.queue.currentIndex + 1)
-        .filter(isRemote)
-        .map((item) => item.id)
+        .map((item, index) => ({ item, index }))
+        .filter(
+          ({ item, index }) =>
+            index > currentIndex &&
+            (item.radio !== true || item.revealed === true) &&
+            isRemote(item)
+        )
+        .map(({ item }) => item.id)
     );
   });
 </script>
 
 <div class="hs-now-playing__panel">
+  <div class="hs-now-playing__queue-bar">
+    <Switch
+      label="Autoplay"
+      checked={player.autoplay}
+      describedby={autoplayNoteId}
+      onchange={(on) => void player.setAutoplay(on)}
+    />
+    <span id={autoplayNoteId} class="hs-visually-hidden">
+      When the queue ends, keep playing songs like the ones you played.
+    </span>
+    {#if player.radio !== null && player.radio.kind !== 'queue'}
+      <Button variant="flat" onclick={() => player.stopRadio()}>Stop Radio</Button>
+    {/if}
+  </div>
+
   <ul class="hs-track-list">
-    {#each player.queue.items as item, index (index)}
+    {#each visible as { item, index } (index)}
       {@const isCurrent = index === player.queue.currentIndex}
       {@const isPlayed = index < player.queue.currentIndex}
       {@const isUpcoming = index > player.queue.currentIndex}
@@ -75,6 +145,14 @@
         : isUpcoming
           ? prefetchPill(player.prefetch.stateFor(item.id))
           : null}
+      {#if player.radio !== null && item.radio === true && player.queue.items[index - 1]?.radio !== true}
+        <li class="hs-now-playing__queue-heading">
+          <h3>
+            <Icon name="custom-radio" size={16} />
+            <span>{player.radio?.title ?? ''}</span>
+          </h3>
+        </li>
+      {/if}
       <li
         class="hs-track-row hs-track-row--queue"
         class:hs-track-row--current={isCurrent}
@@ -117,8 +195,26 @@
           <span class="hs-track-row__duration">{formatDuration(item.durationSecs)}</span>
         </span>
       </li>
+      {#if player.radioWaiting && isCurrent}
+        <li class="hs-track-row hs-track-row--queue">
+          <span class="hs-track-row__lead">
+            <Skeleton width="40px" height="40px" radius="art-small" />
+          </span>
+          <span class="hs-track-row__text">
+            <Skeleton width="60%" height="12px" />
+            <Skeleton width="35%" height="10px" />
+          </span>
+          <span class="hs-now-playing__queue-end">
+            <Skeleton width="30px" height="10px" />
+          </span>
+          <span class="hs-visually-hidden" role="status">Loading the next song...</span>
+        </li>
+      {/if}
     {/each}
   </ul>
+  {#if note !== null}
+    <p class="hs-now-playing__queue-note">{note}</p>
+  {/if}
 </div>
 
 <style>

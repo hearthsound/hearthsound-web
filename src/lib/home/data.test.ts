@@ -126,7 +126,13 @@ describe('the Home shelf reader', () => {
 
     const content = await createHomeShelfReader(20)('mood-playlists');
 
-    expect(content).toEqual({ albums: [], artists: [], songs: [], playlists: [] });
+    expect(content).toEqual({
+      albums: [],
+      artists: [],
+      songs: [],
+      playlists: [],
+      stations: []
+    });
     expect(playlists).not.toHaveBeenCalled();
     expect(albumsBy).not.toHaveBeenCalled();
   });

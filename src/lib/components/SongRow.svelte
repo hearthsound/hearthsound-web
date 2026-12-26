@@ -32,6 +32,7 @@
   import { albumHref, artistHref } from '#lib/paths';
   import { player } from '#lib/player/player.svelte';
   import { prewarmer } from '#lib/player/prewarm';
+  import { startStation } from '#lib/radio/start';
   import { availability } from '#lib/stores/availability.svelte';
   import { toasts } from '#lib/stores/toasts.svelte';
   import { libraryApi } from '#lib/subsonic/library';
@@ -230,6 +231,11 @@
         <FeedbackControls {entity} variant="stars" menuItem />
       </div>
       <MenuSeparator />
+      <MenuItem
+        label="Start Radio"
+        icon="custom-radio"
+        onselect={() => void startStation({ kind: 'track', id: song.id })}
+      />
       <AddToPlaylist songId={song.id} onnew={() => (creating = true)} />
       <MenuItem
         label="Go to Album"

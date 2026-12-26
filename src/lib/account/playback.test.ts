@@ -6,7 +6,17 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { nativeClient } from '#lib/api/native';
 
-import { PREWARM_LISTS_SETTING, readPrewarmLists, writePrewarmLists } from './playback';
+import {
+  ARTIST_SPACING_SETTING,
+  AUTOPLAY_SETTING,
+  PREWARM_LISTS_SETTING,
+  readArtistSpacing,
+  readAutoplay,
+  readPrewarmLists,
+  writeArtistSpacing,
+  writeAutoplay,
+  writePrewarmLists
+} from './playback';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -17,7 +27,7 @@ afterEach(() => {
  *
  * @param value The value in effect, or `undefined` for no entry.
  */
-function settingsAnswer(value: unknown): void {
+function settingsAnswer(value: unknown, key = PREWARM_LISTS_SETTING): void {
   vi.spyOn(nativeClient, 'GET').mockResolvedValue({
     data: {
       settings:
@@ -25,7 +35,7 @@ function settingsAnswer(value: unknown): void {
           ? []
           : [
               {
-                key: PREWARM_LISTS_SETTING,
+                key,
                 value,
                 source: 'server',
                 serverValue: false,
@@ -84,6 +94,40 @@ describe('list prewarming', () => {
     expect(await writePrewarmLists(false)).toEqual({
       ok: false,
       message: 'Could not save this setting.'
+    });
+  });
+});
+
+describe('radio account settings', () => {
+  it('reads Autoplay as on only when the setting is true', async () => {
+    settingsAnswer(true, AUTOPLAY_SETTING);
+    expect(await readAutoplay()).toEqual({ ok: true, value: true });
+    vi.restoreAllMocks();
+    settingsAnswer(undefined, AUTOPLAY_SETTING);
+    expect(await readAutoplay()).toEqual({ ok: true, value: false });
+  });
+
+  it('reads artist spacing and falls back to four when the value is missing', async () => {
+    settingsAnswer(7, ARTIST_SPACING_SETTING);
+    expect(await readArtistSpacing()).toEqual({ ok: true, value: 7 });
+    vi.restoreAllMocks();
+    settingsAnswer(undefined, ARTIST_SPACING_SETTING);
+    expect(await readArtistSpacing()).toEqual({ ok: true, value: 4 });
+  });
+
+  it('stores both settings under their keys', async () => {
+    const patch = vi.spyOn(nativeClient, 'PATCH').mockResolvedValue({
+      data: { settings: [] },
+      response: new Response()
+    } as never);
+
+    expect(await writeAutoplay(true)).toEqual({ ok: true, value: undefined });
+    expect(patch).toHaveBeenCalledWith('/api/v1/me/settings', {
+      body: { settings: { [AUTOPLAY_SETTING]: true } }
+    });
+    expect(await writeArtistSpacing(6)).toEqual({ ok: true, value: undefined });
+    expect(patch).toHaveBeenCalledWith('/api/v1/me/settings', {
+      body: { settings: { [ARTIST_SPACING_SETTING]: 6 } }
     });
   });
 });

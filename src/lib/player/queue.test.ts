@@ -330,4 +330,88 @@ describe('play queue', () => {
     expect([...queue.items.map((entry) => entry.id)].sort()).toEqual(['a', 'b', 'c', 'd']);
     random.mockRestore();
   });
+
+  it('removes only the upcoming radio items and keeps the past and current ones', () => {
+    const queue = new QueueStore();
+    queue.play(
+      [
+        { ...item('a'), radio: true, revealed: true },
+        { ...item('b'), radio: true, revealed: true },
+        { ...item('c'), radio: true },
+        { ...item('d') }
+      ],
+      1
+    );
+
+    queue.removeUpcomingRadio();
+
+    expect(queue.items.map((entry) => entry.id)).toEqual(['a', 'b', 'd']);
+    expect(queue.currentIndex).toBe(1);
+  });
+
+  it('reveals a radio item in both the queue and the remembered order', () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    const queue = new QueueStore();
+    queue.setShuffle(true);
+    queue.play(
+      [
+        { ...item('a'), radio: true },
+        { ...item('b'), radio: true }
+      ],
+      0
+    );
+
+    queue.reveal(0);
+
+    expect(queue.items[0].revealed).toBe(true);
+    expect(queue.originalItems?.[0].revealed).toBe(true);
+    expect(queue.originalItems?.[0] === queue.items[0]).toBe(true);
+    random.mockRestore();
+  });
+
+  it('jumps to a valid row and ignores an invalid one', () => {
+    const queue = queueOf('a', 'b', 'c');
+
+    queue.jump(2);
+    expect(queue.current?.id).toBe('c');
+    queue.jump(7);
+    expect(queue.current?.id).toBe('c');
+    queue.jump(-1);
+    expect(queue.current?.id).toBe('c');
+  });
+
+  it('commits the shuffled order without moving anything', () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    const queue = queueOf('a', 'b', 'c', 'd');
+    queue.setShuffle(true);
+    const order = queue.items.map((entry) => entry.id);
+    queue.commitOrder();
+
+    expect(queue.shuffle).toBe(false);
+    expect(queue.originalItems).toBeNull();
+    expect(queue.items.map((entry) => entry.id)).toEqual(order);
+    random.mockRestore();
+  });
+
+  it('keeps radio items at the tail when shuffling the rest', () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0);
+    const queue = new QueueStore();
+    queue.play(
+      [
+        item('a'),
+        item('b'),
+        item('c'),
+        { ...item('r1'), radio: true },
+        { ...item('r2'), radio: true }
+      ],
+      0
+    );
+
+    queue.setShuffle(true);
+
+    const ids = queue.items.map((entry) => entry.id);
+    expect(ids.slice(-2)).toEqual(['r1', 'r2']);
+    expect(ids[0]).toBe('a');
+    random.mockRestore();
+  });
 });

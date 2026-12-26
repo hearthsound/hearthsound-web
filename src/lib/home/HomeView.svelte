@@ -28,6 +28,7 @@
   import { albumLabels } from '#lib/library/editions';
   import ArtistCard from '#lib/components/ArtistCard.svelte';
   import SongRow from '#lib/components/SongRow.svelte';
+  import StationCard from '#lib/components/StationCard.svelte';
   import { loadCollection } from '#lib/library/queue-source';
   import { canUpload } from '#lib/nav';
   import { navContext } from '#lib/nav-context';
@@ -115,6 +116,9 @@
     }
     if (section.kind === 'playlist') {
       return content.playlists.length === 0;
+    }
+    if (section.kind === 'station') {
+      return content.stations.length === 0;
     }
     return content.albums.length === 0;
   }
@@ -448,6 +452,12 @@
               href={`/playlist/${playlist.id}`}
               covers={playlistCovers(playlist)}
             />
+          {/each}
+        </Shelf>
+      {:else if section.kind === 'station'}
+        <Shelf title={shelfTitle(section)} href={`/home/${section.id}`}>
+          {#each contents[section.id]?.stations ?? [] as station (`${station.kind}:${station.id ?? station.genre ?? station.title}`)}
+            <StationCard {station} />
           {/each}
         </Shelf>
       {:else}

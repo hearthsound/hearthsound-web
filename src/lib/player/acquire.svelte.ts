@@ -18,6 +18,7 @@ import type { ServerEvent } from '#lib/stores/events.svelte';
 import { failureLabel, progressLabel } from '#lib/labels';
 import { SubsonicError } from '#lib/subsonic/client';
 import type { VendorApi } from '#lib/subsonic/vendor';
+import { acquisitionIsTerminal } from '#lib/subsonic/types';
 import type {
   AcquisitionEntry,
   AcquisitionState,
@@ -63,6 +64,13 @@ export interface AcquireFlowOptions {
    * @param details What the server tried, shown behind a Details action.
    */
   onFailed(message: string, details?: string): void;
+  /**
+   * Called when the listener left an acquisition behind.
+   *
+   * @param acquisitionId The abandoned acquisition's client id.
+   * @param trackId The track the acquisition was for.
+   */
+  onAbandoned?: (acquisitionId: string, trackId: string) => void;
 }
 
 /**
@@ -94,6 +102,16 @@ export class AcquireFlow {
   readonly #api: VendorApi;
   readonly #onReady: (mode: AcquireMode) => void;
   readonly #onFailed: (message: string, details?: string) => void;
+  readonly #onAbandoned?: (acquisitionId: string, trackId: string) => void;
+
+  /**
+   * The acquisition still running for the requested track, or `null`.
+   *
+   * A fast-start or progressive stream plays while its lossless acquisition
+   * keeps running, so the acquisition id is kept after the flow becomes ready
+   * until a terminal event for it arrives or the track's file is stored.
+   */
+  #tracked: { acquisitionId: string; trackId: string } | null = null;
 
   /**
    * The request the flow is answering, bumped by every new request and by
@@ -113,11 +131,19 @@ export class AcquireFlow {
     this.#api = options.api;
     this.#onReady = options.onReady;
     this.#onFailed = options.onFailed;
+    this.#onAbandoned = options.onAbandoned;
   }
 
-  /** The id the flow is working on, or `null` while it is idle. */
+  /**
+   * The id the flow is working on, or the id of its tracked growing stream.
+   *
+   * @returns The requested track id, or `null` when there is none.
+   */
   get requestedId(): string | null {
-    return this.status.kind === 'idle' ? null : this.status.requestedId;
+    if (this.status.kind === 'idle') {
+      return this.#tracked?.trackId ?? null;
+    }
+    return this.status.requestedId;
   }
 
   /** The label of what is happening, or `null` while the flow is idle. */
@@ -162,6 +188,7 @@ export class AcquireFlow {
    */
   async request(id: string, retry = false): Promise<void> {
     const generation = ++this.#generation;
+    this.#tracked = null;
     this.status = {
       kind: 'waiting',
       requestedId: id,
@@ -182,6 +209,10 @@ export class AcquireFlow {
       return;
     }
     if (generation !== this.#generation || this.status.kind !== 'waiting') {
+      const row = rows.find((entry) => entry.targetId === id) ?? rows[0];
+      if (row !== undefined && row.id !== '' && !acquisitionIsTerminal(row.state)) {
+        this.#onAbandoned?.(row.id, id);
+      }
       return;
     }
     const row = rows.find((entry) => entry.targetId === id) ?? rows[0];
@@ -197,9 +228,11 @@ export class AcquireFlow {
       return;
     }
     if (row.state === 'completed') {
+      this.#tracked = null;
       this.#ready(id, 'stored');
       return;
     }
+    this.#tracked = { acquisitionId: row.id, trackId: id };
     if (row.progressive === true) {
       this.#ready(id, 'progressive');
       return;
@@ -227,46 +260,75 @@ export class AcquireFlow {
    */
   apply(event: ServerEvent): void {
     const status = this.status;
-    if (status.kind !== 'waiting') {
-      return;
-    }
     if (event.type === 'acquisition.updated') {
-      const matched =
-        status.acquisitionId !== null
-          ? event.data.acquisitionId === status.acquisitionId
-          : event.data.targetId === status.requestedId;
-      if (!matched) {
+      if (status.kind === 'waiting') {
+        const matched =
+          status.acquisitionId !== null
+            ? event.data.acquisitionId === status.acquisitionId
+            : event.data.targetId === status.requestedId;
+        if (!matched) {
+          return;
+        }
+        if (event.data.state === 'completed') {
+          this.#tracked = null;
+          this.#ready(status.requestedId, 'stored');
+          return;
+        }
+        if (event.data.state === 'failed' || event.data.state === 'cancelled') {
+          if (this.#tracked?.acquisitionId === event.data.acquisitionId) {
+            this.#tracked = null;
+          }
+          this.#fail(
+            status.requestedId,
+            event.data.failureReason ?? null,
+            event.data.failureDetail
+          );
+          return;
+        }
+        this.#tracked = { acquisitionId: event.data.acquisitionId, trackId: status.requestedId };
+        if (event.data.progressive === true) {
+          this.#ready(status.requestedId, 'progressive');
+          return;
+        }
+        if (event.data.fastStart === true) {
+          this.#ready(status.requestedId, 'fast-start');
+          return;
+        }
+        this.status = {
+          ...status,
+          acquisitionId: event.data.acquisitionId,
+          state: event.data.state,
+          percent: event.data.percent ?? null,
+          awaitingSource: event.data.awaitingSource === true,
+          parkReason: event.data.parkReason ?? null
+        };
         return;
       }
-      if (event.data.state === 'completed') {
-        this.#ready(status.requestedId, 'stored');
-        return;
+      const tracked = this.#tracked;
+      if (
+        tracked !== null &&
+        (event.data.acquisitionId === tracked.acquisitionId ||
+          event.data.targetId === tracked.trackId)
+      ) {
+        if (acquisitionIsTerminal(event.data.state)) {
+          this.#tracked = null;
+        } else if (event.data.acquisitionId !== '') {
+          this.#tracked = { acquisitionId: event.data.acquisitionId, trackId: tracked.trackId };
+        }
       }
-      if (event.data.state === 'failed' || event.data.state === 'cancelled') {
-        this.#fail(status.requestedId, event.data.failureReason ?? null, event.data.failureDetail);
-        return;
-      }
-      if (event.data.progressive === true) {
-        this.#ready(status.requestedId, 'progressive');
-        return;
-      }
-      if (event.data.fastStart === true) {
-        this.#ready(status.requestedId, 'fast-start');
-        return;
-      }
-      this.status = {
-        ...status,
-        acquisitionId: event.data.acquisitionId,
-        state: event.data.state,
-        percent: event.data.percent ?? null,
-        awaitingSource: event.data.awaitingSource === true,
-        parkReason: event.data.parkReason ?? null
-      };
       return;
     }
-    if (event.type === 'track.availability' && event.data.trackId === status.requestedId) {
-      if (event.data.availability === 'local' || event.data.availability === 'cached') {
+    if (event.type === 'track.availability') {
+      if (event.data.availability !== 'local' && event.data.availability !== 'cached') {
+        return;
+      }
+      if (status.kind === 'waiting' && event.data.trackId === status.requestedId) {
+        this.#tracked = null;
         this.#ready(status.requestedId, 'stored');
+        return;
+      }
+      if (this.#tracked?.trackId === event.data.trackId) {
+        this.#tracked = null;
       }
     }
   }
@@ -322,6 +384,37 @@ export class AcquireFlow {
   clear(): void {
     this.#generation += 1;
     this.status = { kind: 'idle' };
+    this.#tracked = null;
+  }
+
+  /**
+   * Ends the flow when the listener moved on from the track.
+   *
+   * A tracked acquisition that is still running is reported through
+   * `onAbandoned` before the flow clears itself.
+   *
+   * @returns Nothing.
+   */
+  leave(): void {
+    const tracked = this.#tracked;
+    if (tracked !== null) {
+      this.#onAbandoned?.(tracked.acquisitionId, tracked.trackId);
+    }
+    this.clear();
+  }
+
+  /**
+   * Ends the visible flow while keeping a tracked growing acquisition.
+   *
+   * A fast-start or progressive stream flips to the playing state and clears
+   * the fetch progress; the lossless acquisition behind it keeps running and
+   * remains tracked so leaving the song can still abandon it.
+   *
+   * @returns Nothing.
+   */
+  detach(): void {
+    this.#generation += 1;
+    this.status = { kind: 'idle' };
   }
 
   /**
@@ -332,6 +425,9 @@ export class AcquireFlow {
    * @returns Nothing.
    */
   #ready(requestedId: string, mode: AcquireMode): void {
+    if (mode === 'stored') {
+      this.#tracked = null;
+    }
     this.status = { kind: 'ready', requestedId, mode };
     this.#onReady(mode);
   }
@@ -349,6 +445,9 @@ export class AcquireFlow {
    * @returns Nothing.
    */
   #fail(requestedId: string, reason: FailureReason | null, detail?: string): void {
+    if (this.#tracked?.trackId === requestedId) {
+      this.#tracked = null;
+    }
     this.status = { kind: 'failed', requestedId, reason };
     if (reason !== 'cancelled') {
       const label = failureLabel(reason);

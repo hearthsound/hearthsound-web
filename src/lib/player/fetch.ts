@@ -66,14 +66,20 @@ export function fetchFailed(reason: FailureReason | null | undefined): boolean {
  * @param sourceConfigured Whether the server has a download source at all; a
  *   request that waits for one names that instead of a search when the ledger
  *   does not say why.
+ * @param waiting Whether the listener asked for a next song a station is
+ *   still fetching: the disc spins with no pill while the current song stays.
  * @returns The failed and fetching flags and the pill to draw.
  */
 export function fetchView(
   progress: ProgressState | null | undefined,
   failureReason: FailureReason | null | undefined,
   playFailed = false,
-  sourceConfigured = true
+  sourceConfigured = true,
+  waiting = false
 ): FetchView {
+  if (waiting) {
+    return { failed: false, fetching: true, pill: null };
+  }
   if (
     progress?.state === 'failed' ||
     progress?.state === 'cancelled' ||

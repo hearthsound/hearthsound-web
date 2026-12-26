@@ -13,6 +13,7 @@
  * can lead back to either page.
  */
 import type { QueueItem } from '#lib/player/queue.svelte';
+import type { Availability } from '#lib/subsonic/types';
 import { nativeClient } from '#lib/api/native';
 
 /** The collections the queue endpoint serves. */
@@ -25,7 +26,7 @@ export type QueueSource =
   | `artist-top:${string}`;
 
 /** One item of the server's answer. */
-interface QueueItemView {
+export interface QueueItemView {
   id: string;
   title: string;
   artist?: string | null;
@@ -45,6 +46,32 @@ interface QueueView {
   items: QueueItemView[];
   startIndex: number;
   source: string;
+}
+
+/**
+ * Maps one item of the server's answer onto a queue item.
+ *
+ * Queue collections and radio batches carry the same item shape, so both
+ * surfaces build their player items through this one mapping.
+ *
+ * @param item One item of the server's answer.
+ * @returns The queue item the player takes.
+ */
+export function queueItemFromView(item: QueueItemView): QueueItem {
+  return {
+    id: item.id,
+    title: item.title,
+    artist: item.artist ?? null,
+    album: item.album ?? null,
+    albumId: item.albumId ?? null,
+    artistId: item.artistId ?? null,
+    coverArt: item.coverArt,
+    durationSecs: item.duration ?? null,
+    liked: item.liked,
+    disliked: item.disliked,
+    rating: item.rating ?? 0,
+    availability: item.availability as Availability
+  };
 }
 
 /** A collection as the player takes it. */
@@ -82,19 +109,7 @@ export async function loadCollection(
   }
   const view: QueueView = answer.data;
   return {
-    items: view.items.map((item) => ({
-      id: item.id,
-      title: item.title,
-      artist: item.artist ?? null,
-      album: item.album ?? null,
-      albumId: item.albumId ?? null,
-      artistId: item.artistId ?? null,
-      coverArt: item.coverArt,
-      durationSecs: item.duration ?? null,
-      liked: item.liked,
-      disliked: item.disliked,
-      rating: item.rating ?? 0
-    })),
+    items: view.items.map(queueItemFromView),
     startIndex: view.startIndex
   };
 }

@@ -17,11 +17,19 @@
     checked?: boolean;
     /** The disabled state. */
     disabled?: boolean;
+    /** The id of the element that describes the switch. */
+    describedby?: string;
     /** Receives the state after a change. */
     onchange?: (checked: boolean) => void;
   }
 
-  let { label, checked = $bindable(false), disabled = false, onchange }: Props = $props();
+  let {
+    label,
+    checked = $bindable(false),
+    disabled = false,
+    describedby,
+    onchange
+  }: Props = $props();
 
   const id = $props.id();
 
@@ -44,6 +52,7 @@
     role="switch"
     aria-checked={checked}
     aria-labelledby="{id}-label"
+    aria-describedby={describedby}
     {disabled}
     onclick={toggle}
   ></button>
